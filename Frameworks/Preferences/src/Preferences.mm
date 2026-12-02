@@ -4,6 +4,7 @@
 #import "BundlesPreferences.h"
 #import "VariablesPreferences.h"
 #import "TerminalPreferences.h"
+#import "TerminalPanelPreferences.h"
 #import "FormattersPreferences.h"
 #import "AdvancedPreferences.h"
 #import "Keys.h"
@@ -101,6 +102,7 @@ static NSString* const kMASPreferencesSelectedViewKey = @"MASPreferences Selecte
 			[[BundlesPreferences alloc] init],
 			[[VariablesPreferences alloc] init],
 			[[FormattersPreferences alloc] init],
+			[[TerminalPanelPreferences alloc] init],
 			[[TerminalPreferences alloc] init],
 			[[AdvancedPreferences alloc] init]
 		];
@@ -127,6 +129,14 @@ static NSString* const kMASPreferencesSelectedViewKey = @"MASPreferences Selecte
 		}
 	}
 	return self;
+}
+
+- (void)showWindowWithPaneIdentifier:(NSString*)identifier
+{
+	// Read when the window appears; set directly too, for a window already showing.
+	[NSUserDefaults.standardUserDefaults setObject:identifier forKey:kMASPreferencesSelectedViewKey];
+	[self showWindow:self];
+	_preferencesViewController.selectedViewIdentifier = identifier;
 }
 
 - (void)windowDidMove:(NSNotification*)aNotification

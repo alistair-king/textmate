@@ -7,10 +7,10 @@
 #import "RMateServer.h"
 #import "CommandPaletteProjects.h"
 #import "WorktreeCompareMenu.h"
+#import "TerminalPanelMenu.h"
 #import <BundleEditor/BundleEditor.h>
 #import <BundlesManager/BundlesManager.h>
 #import <DocumentWindow/DocumentWindowController.h>
-#import <DocumentWindow/TerminalPanelViewController.h>
 #import <Find/Find.h>
 #import <CommitWindow/CommitWindow.h>
 #import <OakAppKit/NSAlert Additions.h>
@@ -247,13 +247,10 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 					}
 				},
 				{ @"Show File Browser",      @selector(toggleFileBrowser:),    @"d", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl },
-				{ @"Show Terminal Panel",    @selector(toggleTerminalPanel:),  @"`", .modifierFlags = NSEventModifierFlagControl },
-				{ @"Show Project Changes", @selector(showProjectChanges:) },
-				{ @"Terminal Panel Position", .submenu = {
-					{ @"Left", @selector(takeTerminalPanelPositionFrom:), .representedObject = kTerminalPanelPositionLeft },
-					{ @"Right", @selector(takeTerminalPanelPositionFrom:), .representedObject = kTerminalPanelPositionRight },
-					{ @"Bottom", @selector(takeTerminalPanelPositionFrom:), .representedObject = kTerminalPanelPositionBottom },
+				{ @"Terminal Panel", .delegate = TerminalPanelMenu.sharedInstance, .submenu = {
+					{ @"Show Terminal Panel", @selector(toggleTerminalPanel:), @"`", .modifierFlags = NSEventModifierFlagControl },
 				} },
+				{ @"Show Project Changes", @selector(showProjectChanges:) },
 				{ @"Show HTML Output",       @selector(toggleHTMLOutput:),     @"h", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl },
 				{ @"Show Line Numbers",      @selector(toggleLineNumbers:),    @"l", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption },
 				{ /* -------- */ },

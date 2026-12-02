@@ -49,6 +49,19 @@ extern NSString* const kUserDefaultsEnvironmentVariablesKey;
 // = Terminal =
 // ============
 
+// The edge of every window the terminal panel docks to: left, right, or bottom (default).
+extern NSString* const kUserDefaultsTerminalPanelPlacementKey;
+// Opening a project folder shows the terminal panel, whatever its saved state (default NO).
+extern NSString* const kUserDefaultsTerminalPanelVisibleForNewProjectsKey;
+// Terminal groups (see TerminalGroups.h) and the name of the one an empty
+// panel opens with; empty or unknown for a single terminal.
+extern NSString* const kUserDefaultsTerminalGroupsKey;
+extern NSString* const kUserDefaultsTerminalDefaultGroupKey;
+
+// ================
+// = Command Line =
+// ================
+
 extern NSString* const kUserDefaultsMateInstallPathKey;
 extern NSString* const kUserDefaultsMateInstallVersionKey;
 

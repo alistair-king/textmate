@@ -23,6 +23,8 @@ static NSDictionary* default_settings ()
 	return @{
 		kUserDefaultsHTMLOutputPlacementKey:     @"window",
 		kUserDefaultsFileBrowserPlacementKey:    @"right",
+		kUserDefaultsTerminalPanelPlacementKey:  @"bottom",
+		kUserDefaultsTerminalPanelVisibleForNewProjectsKey: @NO,
 		kUserDefaultsShowFileExtensionsKey:      @NO,
 		kUserDefaultsEnvironmentVariablesKey:    default_environment(),
 		kUserDefaultsDisableBundleUpdatesKey:    @NO,
@@ -98,6 +100,15 @@ NSString* const kUserDefaultsEnvironmentVariablesKey    = @"environmentVariables
 // ============
 // = Terminal =
 // ============
+
+NSString* const kUserDefaultsTerminalPanelPlacementKey  = @"terminalPanelPlacement";
+NSString* const kUserDefaultsTerminalPanelVisibleForNewProjectsKey = @"terminalPanelVisibleForNewProjects";
+NSString* const kUserDefaultsTerminalGroupsKey          = @"terminalGroups";
+NSString* const kUserDefaultsTerminalDefaultGroupKey    = @"terminalDefaultGroup";
+
+// ================
+// = Command Line =
+// ================
 
 NSString* const kUserDefaultsMateInstallPathKey         = @"mateInstallPath";
 NSString* const kUserDefaultsMateInstallVersionKey      = @"mateInstallVersion";

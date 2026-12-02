@@ -31,6 +31,8 @@
 #import <OakFoundation/OakFoundation.h>
 #import <OakFoundation/NSString Additions.h>
 #import <Preferences/Keys.h>
+#import <Preferences/Preferences.h>
+#import <Preferences/TerminalGroups.h>
 #import <OakTextView/OakDocumentView.h>
 #import <FileBrowser/FileBrowserViewController.h>
 #import <OakCommand/OakCommand.h>
@@ -523,6 +525,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			});
 		};
 		self.terminalPanelController.terminalEnvironmentProvider = ^(NSString* directory){ return TerminalEnvironmentForDirectory(directory); };
+		self.terminalPanelController.editTerminalGroupsHandler = ^{ [terminalOwner editTerminalGroups:nil]; };
 		self.terminalPanelController.contextEnvironmentProvider = ^(NSUUID* session){
             return [EditorContextService.sharedService environmentForSession:session provider:^EditorContextSnapshot*(NSString* method, NSDictionary* arguments){
                 return [terminalOwner editorContextForMethod:method arguments:arguments];
@@ -735,6 +738,10 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	self.disableFileBrowserWindowResize = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableFileBrowserWindowResizeKey];
 	self.autoRevealFile = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsAutoRevealFileKey];
 	self.documentView.hideStatusBar = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
+
+	// One edge for every window (Settings → Terminal); ignored when unchanged or invalid.
+	self.terminalPanelController.panelPosition = [NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsTerminalPanelPlacementKey];
+	[self.terminalPanelController updateTerminalGroupChoices]; // the empty panel's list
 
 	if(self.layoutView.fileBrowserOnRight != [[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsFileBrowserPlacementKey] isEqualToString:@"right"])
 	{
@@ -2423,6 +2430,54 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	return self.defaultProjectPath ?: self.projectPath ?: self.fileBrowser.path ?: [self.selectedDocument.path stringByDeletingLastPathComponent];
 }
 
++ (NSNumber*)terminalPanelVisibilityForProjectState:(NSDictionary*)project
+{
+	if([NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsTerminalPanelVisibleForNewProjectsKey])
+		return @YES;
+	return project ? @([project[@"terminalPanelVisible"] boolValue]) : nil;
+}
+
+// For an opened project folder, in a new or reused window: shown, with its
+// shell started in the folder, or hidden (the shell keeps running); the
+// editor keeps the focus.
+- (void)setTerminalPanelVisibleForOpenedProject:(BOOL)visible
+{
+	if(self.terminalPanelController.panelVisible == visible)
+		return;
+	self.terminalPanelController.panelVisible = visible;
+	if(!visible)
+		return;
+	[self.terminalPanelController startTerminal];
+	[self updateTerminalTheme];
+}
+
+// View → Open Terminal Group ▸ and the terminal tab bar's menu: the group's
+// tabs after any existing ones (on a first start, instead of the default).
+- (IBAction)openTerminalGroup:(NSMenuItem*)sender
+{
+	NSDictionary* group = TerminalGroupNamed(TerminalGroups(), sender.representedObject);
+	if(![group[kTerminalGroupTabsKey] count])
+		return NSBeep();
+	self.terminalPanelController.panelVisible = YES;
+	[self.terminalPanelController openTabsOfTerminalGroup:group];
+	[self updateTerminalTheme];
+	[[self class] scheduleSessionBackup:self];
+}
+
+- (IBAction)editTerminalGroups:(id)sender
+{
+	[Preferences.sharedInstance showWindowWithPaneIdentifier:@"Terminal"];
+}
+
+// View → Terminal Panel ▸ Single Terminal: one more shell, showing the panel.
+- (IBAction)openSingleTerminal:(id)sender
+{
+	self.terminalPanelController.panelVisible = YES;
+	[self.terminalPanelController openTabsOfTerminalGroup:@{ kTerminalGroupTabsKey: @[ @{ } ] }];
+	[self updateTerminalTheme];
+	[[self class] scheduleSessionBackup:self];
+}
+
 - (IBAction)toggleTerminalPanel:(id)sender
 {
 	NSResponder* responder = self.window.firstResponder;
@@ -2456,13 +2511,6 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	}
 	self.projectChangesController.directory = self.projectPath ?: self.terminalStartDirectory;
 	[self.projectChangesController showWindow:sender];
-}
-
-- (IBAction)takeTerminalPanelPositionFrom:(NSMenuItem*)sender
-{
-	self.terminalPanelController.panelPosition = sender.representedObject;
-	[NSUserDefaults.standardUserDefaults setObject:self.terminalPanelController.panelPosition forKey:kUserDefaultsTerminalPanelPlacementKey];
-	[[self class] scheduleSessionBackup:self];
 }
 
 - (IBAction)toggleFileBrowser:(id)sender    { self.fileBrowserVisible = !self.fileBrowserVisible; }
@@ -2863,18 +2911,19 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	};
 
 	BOOL active = YES;
-	if([menuItem action] == @selector(toggleTerminalPanel:))
+	if([menuItem action] == @selector(openTerminalGroup:) || [menuItem action] == @selector(openSingleTerminal:))
 	{
-		[menuItem setTitle:self.terminalPanelController.panelVisible ? @"Hide Terminal Panel" : @"Show Terminal Panel"];
-#if !HAVE_OAK_SWIFTUI
-		active = NO; // built without the Swift terminal component
-#endif
-	}
-	else if([menuItem action] == @selector(takeTerminalPanelPositionFrom:))
-	{
-		menuItem.state = [self.terminalPanelController.panelPosition isEqual:menuItem.representedObject] ? NSControlStateValueOn : NSControlStateValueOff;
+		active = [menuItem action] == @selector(openSingleTerminal:) || [TerminalGroupNamed(TerminalGroups(), menuItem.representedObject)[kTerminalGroupTabsKey] count] > 0;
 #if !HAVE_OAK_SWIFTUI
 		active = NO;
+#endif
+	}
+	else if([menuItem action] == @selector(toggleTerminalPanel:))
+	{
+		NSString* group = TerminalDefaultGroup()[kTerminalGroupNameKey]; // what ⌃` opens
+		[menuItem setTitle:self.terminalPanelController.panelVisible ? @"Hide Terminal Panel" : group ? [NSString stringWithFormat:@"Show Terminal Panel (%@)", group] : @"Show Terminal Panel"];
+#if !HAVE_OAK_SWIFTUI
+		active = NO; // built without the Swift terminal component
 #endif
 	}
 	else if([menuItem action] == @selector(toggleFileBrowser:))
@@ -3185,8 +3234,8 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 	if(NSString* htmlOutputSize = project[@"htmlOutputSize"])
 		self.htmlOutputSize = NSSizeFromString(htmlOutputSize);
 
-	if(NSString* position = project[@"terminalPanelPosition"])
-		self.terminalPanelController.panelPosition = position;
+	// The panel's edge is one setting for every window (Settings → Terminal);
+	// a terminalPanelPosition saved by older versions is ignored.
 	if(NSNumber* width = project[@"terminalPanelWidth"])
 		self.terminalPanelController.panelWidth = width.doubleValue;
 	if(NSNumber* height = project[@"terminalPanelHeight"])
@@ -3264,7 +3313,6 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 
 	res[@"miniaturized"]       = @([self.window isMiniaturized]);
 	res[@"terminalPanelVisible"] = @(self.terminalPanelController.panelVisible);
-	res[@"terminalPanelPosition"] = self.terminalPanelController.panelPosition;
 	res[@"terminalPanelWidth"] = @(self.terminalPanelController.panelWidth);
 	res[@"terminalPanelHeight"] = @(self.terminalPanelController.panelHeight);
 	res[@"htmlOutputSize"]     = NSStringFromSize(self.htmlOutputSize);
@@ -3583,6 +3631,9 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 		[controller.fileBrowser goToURL:[NSURL fileURLWithPath:folder]];
 		[controller openAndSelectDocument:controller.documents[controller.selectedTabIndex] activate:YES];
 	}
+	// After the project's state is set up, which restores a saved visibility.
+	if(NSNumber* visible = [DocumentWindowController terminalPanelVisibilityForProjectState:project])
+		[controller setTerminalPanelVisibleForOpenedProject:visible.boolValue];
 	[controller bringToFront];
 }
 @end
