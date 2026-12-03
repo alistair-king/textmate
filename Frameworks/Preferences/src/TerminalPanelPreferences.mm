@@ -5,6 +5,39 @@
 #import <OakFoundation/OakStringListTransformer.h>
 #import <MenuBuilder/MenuBuilder.h>
 
+// Rows are taller than a line of text: draw and edit the text centred.
+@interface TerminalGroupsTextFieldCell : NSTextFieldCell
+@end
+
+@implementation TerminalGroupsTextFieldCell
+- (NSRect)centredRect:(NSRect)rect
+{
+	static NSLayoutManager* const layoutManager = [[NSLayoutManager alloc] init];
+	CGFloat const lineHeight = ceil([layoutManager defaultLineHeightForFont:self.font]);
+	if(lineHeight < NSHeight(rect))
+	{
+		rect.origin.y    += floor((NSHeight(rect) - lineHeight) / 2);
+		rect.size.height  = lineHeight;
+	}
+	return rect;
+}
+
+- (NSRect)drawingRectForBounds:(NSRect)bounds
+{
+	return [self centredRect:[super drawingRectForBounds:bounds]];
+}
+
+- (void)editWithFrame:(NSRect)frame inView:(NSView*)view editor:(NSText*)editor delegate:(id)delegate event:(NSEvent*)event
+{
+	[super editWithFrame:[self centredRect:frame] inView:view editor:editor delegate:delegate event:event];
+}
+
+- (void)selectWithFrame:(NSRect)frame inView:(NSView*)view editor:(NSText*)editor delegate:(id)delegate start:(NSInteger)start length:(NSInteger)length
+{
+	[super selectWithFrame:[self centredRect:frame] inView:view editor:editor delegate:delegate start:start length:length];
+}
+@end
+
 @interface TerminalPanelPreferences () <NSTableViewDelegate, NSTableViewDataSource>
 {
 	NSPopUpButton* _defaultGroupPopUp;
@@ -20,12 +53,11 @@
 @implementation TerminalPanelPreferences
 - (id)init
 {
-	if(self = [super initWithNibName:nil label:@"Terminal" image:PreferencesToolbarImage(@"terminal", @"Terminal", nil)])
+	if(self = [super initWithNibName:nil label:@"Terminal Panel" image:PreferencesToolbarImage(@"rectangle.bottomthird.inset.filled", @"Terminal Panel", nil)])
 	{
 		[OakStringListTransformer createTransformerWithName:@"OakTerminalPanelPlacementSettingsTransformer" andObjectsArray:@[ @"left", @"right", @"bottom" ]];
 		self.defaultsProperties = @{
-			@"terminalPanelPlacement":           kUserDefaultsTerminalPanelPlacementKey,
-			@"terminalPanelVisibleForNewProjects": kUserDefaultsTerminalPanelVisibleForNewProjectsKey,
+			@"terminalPanelPlacement": kUserDefaultsTerminalPanelPlacementKey,
 		};
 		_groups = [NSMutableArray array];
 		for(NSDictionary* group in TerminalGroups())
@@ -47,6 +79,11 @@ static NSTableView* CreateTableView (NSArray<NSArray<NSString*>*>* columns, id o
 		tableColumn.title = column[1];
 		tableColumn.width = column[2].doubleValue;
 		tableColumn.editable = YES;
+		TerminalGroupsTextFieldCell* cell = [[TerminalGroupsTextFieldCell alloc] initTextCell:@""];
+		cell.font          = [tableColumn.dataCell font];
+		cell.lineBreakMode = NSLineBreakByTruncatingTail;
+		cell.editable      = YES;
+		tableColumn.dataCell = cell;
 		[tableView addTableColumn:tableColumn];
 	}
 	return tableView;
@@ -82,7 +119,6 @@ static NSView* CreateTableEditor (NSTableView* tableView, NSButton* addButton, N
 	};
 	MBCreateMenu(placementMenuItems, placementPopUp.menu);
 
-	NSButton* newProjectsCheckBox = OakCreateCheckBox(@"Show when opening a project");
 	_defaultGroupPopUp = OakCreatePopUpButton();
 	_defaultGroupPopUp.target = self;
 	_defaultGroupPopUp.action = @selector(takeDefaultGroupFrom:);
@@ -105,16 +141,14 @@ static NSView* CreateTableEditor (NSTableView* tableView, NSButton* addButton, N
 	editors.spacing   = 12;
 
 	NSGridView* gridView = [NSGridView gridViewWithViews:@[
-		@[ OakCreateLabel(@"Show terminal panel on:"), placementPopUp      ],
-		@[ NSGridCell.emptyContentView,                newProjectsCheckBox ],
+		@[ OakCreateLabel(@"Show terminal panel on:"), placementPopUp     ],
 		@[ ],
-		@[ OakCreateLabel(@"Open panel with:"),        _defaultGroupPopUp  ],
-		@[ OakCreateLabel(@"Terminal groups:"),        editors             ],
+		@[ OakCreateLabel(@"Open panel with:"),        _defaultGroupPopUp ],
+		@[ OakCreateLabel(@"Terminal groups:"),        editors            ],
 	]];
 	[_defaultGroupPopUp.widthAnchor constraintEqualToAnchor:placementPopUp.widthAnchor].active = YES;
-	self.view = OakSetupGridViewWithSeparators(gridView, { 2 });
+	self.view = OakSetupGridViewWithSeparators(gridView, { 1 });
 
-	[newProjectsCheckBox bind:NSValueBinding toObject:self withKeyPath:@"terminalPanelVisibleForNewProjects" options:nil];
 	[placementPopUp bind:NSSelectedTagBinding toObject:self withKeyPath:@"terminalPanelPlacement" options:@{ NSValueTransformerNameBindingOption: @"OakTerminalPanelPlacementSettingsTransformer" }];
 	[removeGroup bind:NSEnabledBinding toObject:self withKeyPath:@"canRemoveGroup" options:nil];
 	[addTab bind:NSEnabledBinding toObject:self withKeyPath:@"canEditTabs" options:nil];

@@ -7,6 +7,6 @@ NSImage* PreferencesToolbarImage (NSString* symbolName, NSString* description, N
 
 @interface Preferences : NSWindowController
 @property (class, readonly) Preferences* sharedInstance;
-// Shows the window at the page with this toolbar label, e.g. @"Terminal".
+// Shows the window at the page with this toolbar label, e.g. @"Terminal Panel".
 - (void)showWindowWithPaneIdentifier:(NSString*)identifier;
 @end

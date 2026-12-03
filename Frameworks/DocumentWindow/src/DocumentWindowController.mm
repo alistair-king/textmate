@@ -739,7 +739,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	self.autoRevealFile = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsAutoRevealFileKey];
 	self.documentView.hideStatusBar = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
 
-	// One edge for every window (Settings → Terminal); ignored when unchanged or invalid.
+	// One edge for every window (Settings → Terminal Panel); ignored when unchanged or invalid.
 	self.terminalPanelController.panelPosition = [NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsTerminalPanelPlacementKey];
 	[self.terminalPanelController updateTerminalGroupChoices]; // the empty panel's list
 
@@ -2430,27 +2430,6 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	return self.defaultProjectPath ?: self.projectPath ?: self.fileBrowser.path ?: [self.selectedDocument.path stringByDeletingLastPathComponent];
 }
 
-+ (NSNumber*)terminalPanelVisibilityForProjectState:(NSDictionary*)project
-{
-	if([NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsTerminalPanelVisibleForNewProjectsKey])
-		return @YES;
-	return project ? @([project[@"terminalPanelVisible"] boolValue]) : nil;
-}
-
-// For an opened project folder, in a new or reused window: shown, with its
-// shell started in the folder, or hidden (the shell keeps running); the
-// editor keeps the focus.
-- (void)setTerminalPanelVisibleForOpenedProject:(BOOL)visible
-{
-	if(self.terminalPanelController.panelVisible == visible)
-		return;
-	self.terminalPanelController.panelVisible = visible;
-	if(!visible)
-		return;
-	[self.terminalPanelController startTerminal];
-	[self updateTerminalTheme];
-}
-
 // View → Open Terminal Group ▸ and the terminal tab bar's menu: the group's
 // tabs after any existing ones (on a first start, instead of the default).
 - (IBAction)openTerminalGroup:(NSMenuItem*)sender
@@ -2466,7 +2445,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (IBAction)editTerminalGroups:(id)sender
 {
-	[Preferences.sharedInstance showWindowWithPaneIdentifier:@"Terminal"];
+	[Preferences.sharedInstance showWindowWithPaneIdentifier:@"Terminal Panel"];
 }
 
 // View → Terminal Panel ▸ Single Terminal: one more shell, showing the panel.
@@ -3234,7 +3213,7 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 	if(NSString* htmlOutputSize = project[@"htmlOutputSize"])
 		self.htmlOutputSize = NSSizeFromString(htmlOutputSize);
 
-	// The panel's edge is one setting for every window (Settings → Terminal);
+	// The panel's edge is one setting for every window (Settings → Terminal Panel);
 	// a terminalPanelPosition saved by older versions is ignored.
 	if(NSNumber* width = project[@"terminalPanelWidth"])
 		self.terminalPanelController.panelWidth = width.doubleValue;
@@ -3620,7 +3599,10 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 
 	if(project && [project[@"documents"] count])
 	{
-		[controller setupControllerForProject:project skipMissingFiles:YES];
+		// Without its saved terminal visibility: setup would start the shell or group.
+		NSMutableDictionary* state = [project mutableCopy];
+		[state removeObjectForKey:@"terminalPanelVisible"];
+		[controller setupControllerForProject:state skipMissingFiles:YES];
 	}
 	else
 	{
@@ -3631,9 +3613,9 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 		[controller.fileBrowser goToURL:[NSURL fileURLWithPath:folder]];
 		[controller openAndSelectDocument:controller.documents[controller.selectedTabIndex] activate:YES];
 	}
-	// After the project's state is set up, which restores a saved visibility.
-	if(NSNumber* visible = [DocumentWindowController terminalPanelVisibilityForProjectState:project])
-		[controller setTerminalPanelVisibleForOpenedProject:visible.boolValue];
+	// A project opens with the terminal panel hidden, also in a reused window
+	// whose panel shows; a running shell keeps running.
+	controller.terminalPanelController.panelVisible = NO;
 	[controller bringToFront];
 }
 @end
