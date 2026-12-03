@@ -24,8 +24,7 @@
 	{
 		[OakStringListTransformer createTransformerWithName:@"OakTerminalPanelPlacementSettingsTransformer" andObjectsArray:@[ @"left", @"right", @"bottom" ]];
 		self.defaultsProperties = @{
-			@"terminalPanelPlacement":           kUserDefaultsTerminalPanelPlacementKey,
-			@"terminalPanelVisibleForNewProjects": kUserDefaultsTerminalPanelVisibleForNewProjectsKey,
+			@"terminalPanelPlacement": kUserDefaultsTerminalPanelPlacementKey,
 		};
 		_groups = [NSMutableArray array];
 		for(NSDictionary* group in TerminalGroups())
@@ -82,7 +81,6 @@ static NSView* CreateTableEditor (NSTableView* tableView, NSButton* addButton, N
 	};
 	MBCreateMenu(placementMenuItems, placementPopUp.menu);
 
-	NSButton* newProjectsCheckBox = OakCreateCheckBox(@"Show when opening a project");
 	_defaultGroupPopUp = OakCreatePopUpButton();
 	_defaultGroupPopUp.target = self;
 	_defaultGroupPopUp.action = @selector(takeDefaultGroupFrom:);
@@ -105,16 +103,14 @@ static NSView* CreateTableEditor (NSTableView* tableView, NSButton* addButton, N
 	editors.spacing   = 12;
 
 	NSGridView* gridView = [NSGridView gridViewWithViews:@[
-		@[ OakCreateLabel(@"Show terminal panel on:"), placementPopUp      ],
-		@[ NSGridCell.emptyContentView,                newProjectsCheckBox ],
+		@[ OakCreateLabel(@"Show terminal panel on:"), placementPopUp     ],
 		@[ ],
-		@[ OakCreateLabel(@"Open panel with:"),        _defaultGroupPopUp  ],
-		@[ OakCreateLabel(@"Terminal groups:"),        editors             ],
+		@[ OakCreateLabel(@"Open panel with:"),        _defaultGroupPopUp ],
+		@[ OakCreateLabel(@"Terminal groups:"),        editors            ],
 	]];
 	[_defaultGroupPopUp.widthAnchor constraintEqualToAnchor:placementPopUp.widthAnchor].active = YES;
-	self.view = OakSetupGridViewWithSeparators(gridView, { 2 });
+	self.view = OakSetupGridViewWithSeparators(gridView, { 1 });
 
-	[newProjectsCheckBox bind:NSValueBinding toObject:self withKeyPath:@"terminalPanelVisibleForNewProjects" options:nil];
 	[placementPopUp bind:NSSelectedTagBinding toObject:self withKeyPath:@"terminalPanelPlacement" options:@{ NSValueTransformerNameBindingOption: @"OakTerminalPanelPlacementSettingsTransformer" }];
 	[removeGroup bind:NSEnabledBinding toObject:self withKeyPath:@"canRemoveGroup" options:nil];
 	[addTab bind:NSEnabledBinding toObject:self withKeyPath:@"canEditTabs" options:nil];
