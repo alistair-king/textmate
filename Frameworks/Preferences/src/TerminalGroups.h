@@ -3,7 +3,7 @@
 
 #import <Foundation/Foundation.h>
 
-// A terminal group opens several terminal tabs at once (Settings → Terminal):
+// A terminal group opens several terminal tabs at once (Settings → Terminal Panel):
 //   @{ @"name": @"Web dev", @"tabs": @[ @{ @"title": @"Server", @"command": @"npm run dev" }, … ] }
 // A tab's command runs through the login shell and the tab closes when it
 // exits; an empty command is a plain login shell. An empty title keeps the

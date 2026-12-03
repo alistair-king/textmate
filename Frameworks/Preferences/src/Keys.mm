@@ -96,17 +96,17 @@ NSString* const kUserDefaultsShowContextualBundleMenusKey = @"showContextualBund
 
 NSString* const kUserDefaultsEnvironmentVariablesKey    = @"environmentVariables";
 
-// ============
-// = Terminal =
-// ============
+// ==================
+// = Terminal Panel =
+// ==================
 
 NSString* const kUserDefaultsTerminalPanelPlacementKey  = @"terminalPanelPlacement";
 NSString* const kUserDefaultsTerminalGroupsKey          = @"terminalGroups";
 NSString* const kUserDefaultsTerminalDefaultGroupKey    = @"terminalDefaultGroup";
 
-// ================
-// = Command Line =
-// ================
+// ============
+// = Terminal =
+// ============
 
 NSString* const kUserDefaultsMateInstallPathKey         = @"mateInstallPath";
 NSString* const kUserDefaultsMateInstallVersionKey      = @"mateInstallVersion";

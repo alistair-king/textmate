@@ -739,7 +739,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	self.autoRevealFile = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsAutoRevealFileKey];
 	self.documentView.hideStatusBar = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
 
-	// One edge for every window (Settings → Terminal); ignored when unchanged or invalid.
+	// One edge for every window (Settings → Terminal Panel); ignored when unchanged or invalid.
 	self.terminalPanelController.panelPosition = [NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsTerminalPanelPlacementKey];
 	[self.terminalPanelController updateTerminalGroupChoices]; // the empty panel's list
 
@@ -2445,7 +2445,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (IBAction)editTerminalGroups:(id)sender
 {
-	[Preferences.sharedInstance showWindowWithPaneIdentifier:@"Terminal"];
+	[Preferences.sharedInstance showWindowWithPaneIdentifier:@"Terminal Panel"];
 }
 
 // View → Terminal Panel ▸ Single Terminal: one more shell, showing the panel.
@@ -3213,7 +3213,7 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 	if(NSString* htmlOutputSize = project[@"htmlOutputSize"])
 		self.htmlOutputSize = NSSizeFromString(htmlOutputSize);
 
-	// The panel's edge is one setting for every window (Settings → Terminal);
+	// The panel's edge is one setting for every window (Settings → Terminal Panel);
 	// a terminalPanelPosition saved by older versions is ignored.
 	if(NSNumber* width = project[@"terminalPanelWidth"])
 		self.terminalPanelController.panelWidth = width.doubleValue;

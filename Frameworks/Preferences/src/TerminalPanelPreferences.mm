@@ -20,7 +20,7 @@
 @implementation TerminalPanelPreferences
 - (id)init
 {
-	if(self = [super initWithNibName:nil label:@"Terminal" image:PreferencesToolbarImage(@"terminal", @"Terminal", nil)])
+	if(self = [super initWithNibName:nil label:@"Terminal Panel" image:PreferencesToolbarImage(@"rectangle.bottomthird.inset.filled", @"Terminal Panel", nil)])
 	{
 		[OakStringListTransformer createTransformerWithName:@"OakTerminalPanelPlacementSettingsTransformer" andObjectsArray:@[ @"left", @"right", @"bottom" ]];
 		self.defaultsProperties = @{

@@ -14,7 +14,7 @@ static void SetTestSetting (NSString* key, id value)
 	[NSUserDefaults.standardUserDefaults registerDefaults:@{ key: value }];
 }
 
-// Settings → Terminal: one edge for every window, open or restored; the
+// Settings → Terminal Panel: one edge for every window, open or restored; the
 // position older versions saved per window is ignored.
 void test_terminal_panel_position_follows_the_setting ()
 {

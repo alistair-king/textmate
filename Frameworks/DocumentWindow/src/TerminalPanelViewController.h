@@ -1,6 +1,6 @@
 #import <Cocoa/Cocoa.h>
 
-#import <Preferences/Keys.h> // kUserDefaultsTerminalPanelPlacementKey: Settings → Terminal
+#import <Preferences/Keys.h> // kUserDefaultsTerminalPanelPlacementKey: Settings → Terminal Panel
 
 // Values of panelPosition and of the saved placement.
 extern NSString* const kTerminalPanelPositionLeft;
