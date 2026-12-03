@@ -5,6 +5,39 @@
 #import <OakFoundation/OakStringListTransformer.h>
 #import <MenuBuilder/MenuBuilder.h>
 
+// Rows are taller than a line of text: draw and edit the text centred.
+@interface TerminalGroupsTextFieldCell : NSTextFieldCell
+@end
+
+@implementation TerminalGroupsTextFieldCell
+- (NSRect)centredRect:(NSRect)rect
+{
+	static NSLayoutManager* const layoutManager = [[NSLayoutManager alloc] init];
+	CGFloat const lineHeight = ceil([layoutManager defaultLineHeightForFont:self.font]);
+	if(lineHeight < NSHeight(rect))
+	{
+		rect.origin.y    += floor((NSHeight(rect) - lineHeight) / 2);
+		rect.size.height  = lineHeight;
+	}
+	return rect;
+}
+
+- (NSRect)drawingRectForBounds:(NSRect)bounds
+{
+	return [self centredRect:[super drawingRectForBounds:bounds]];
+}
+
+- (void)editWithFrame:(NSRect)frame inView:(NSView*)view editor:(NSText*)editor delegate:(id)delegate event:(NSEvent*)event
+{
+	[super editWithFrame:[self centredRect:frame] inView:view editor:editor delegate:delegate event:event];
+}
+
+- (void)selectWithFrame:(NSRect)frame inView:(NSView*)view editor:(NSText*)editor delegate:(id)delegate start:(NSInteger)start length:(NSInteger)length
+{
+	[super selectWithFrame:[self centredRect:frame] inView:view editor:editor delegate:delegate start:start length:length];
+}
+@end
+
 @interface TerminalPanelPreferences () <NSTableViewDelegate, NSTableViewDataSource>
 {
 	NSPopUpButton* _defaultGroupPopUp;
@@ -46,6 +79,11 @@ static NSTableView* CreateTableView (NSArray<NSArray<NSString*>*>* columns, id o
 		tableColumn.title = column[1];
 		tableColumn.width = column[2].doubleValue;
 		tableColumn.editable = YES;
+		TerminalGroupsTextFieldCell* cell = [[TerminalGroupsTextFieldCell alloc] initTextCell:@""];
+		cell.font          = [tableColumn.dataCell font];
+		cell.lineBreakMode = NSLineBreakByTruncatingTail;
+		cell.editable      = YES;
+		tableColumn.dataCell = cell;
 		[tableView addTableColumn:tableColumn];
 	}
 	return tableView;
