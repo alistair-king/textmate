@@ -459,7 +459,7 @@ struct socket_observer_t
 
 					if(key == "data")
 					{
-						bytesLeft = strtol(value.c_str(), NULL, 10);
+						bytesLeft = std::max<ssize_t>(strtol(value.c_str(), NULL, 10), 0); // a negative length is malformed: no data
 						size_t dataLen = std::min((ssize_t)line.size(), bytesLeft);
 						records.back().accept_data(line.data(), line.data() + dataLen);
 						line.erase(line.begin(), line.begin() + dataLen);
