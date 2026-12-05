@@ -144,6 +144,7 @@ NSString* const kUserDefaultsLSPShowInlineDiagnosticsKey = @"lspShowInlineDiagno
 // ==============
 
 NSString* const kUserDefaultsFormatterConfigurationsKey = @"formatters";
+NSString* const kUserDefaultsFormatCommandApprovalsKey = @"formatCommandApprovals";
 
 // =========
 // = Other =

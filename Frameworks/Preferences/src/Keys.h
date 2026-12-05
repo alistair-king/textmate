@@ -96,6 +96,8 @@ extern NSString* const kUserDefaultsLSPShowInlineDiagnosticsKey;
 // ==============
 
 extern NSString* const kUserDefaultsFormatterConfigurationsKey;
+// Answers to running a formatCommand from .tm_properties: { command: @YES/@NO }.
+extern NSString* const kUserDefaultsFormatCommandApprovalsKey;
 
 // =========
 // = Other =
