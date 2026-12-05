@@ -37,12 +37,12 @@
 	}
 
 	size_t caret = documentView->ranges().last().last.index;
-	text::pos_t pos = documentView->convert(caret);
+	lsp_position_t pos = lspPosition(*documentView, caret);
 
-	NSLog(@"[Copilot] lspCopilotComplete: triggered at %lu:%lu", (unsigned long)pos.line, (unsigned long)pos.column);
+	NSLog(@"[Copilot] lspCopilotComplete: triggered at %lu:%lu", (unsigned long)pos.line, (unsigned long)pos.character);
 
 	__weak OakTextView* weakSelf = self;
-	NSUInteger cursorChar = pos.column;
+	NSUInteger cursorChar = pos.character;
 	[copilot requestCompletionForDocument:doc line:pos.line character:cursorChar completion:^(NSArray<NSDictionary*>* items) {
 		OakTextView* strongSelf = weakSelf;
 		if(!strongSelf || !strongSelf->documentView)
@@ -84,8 +84,8 @@
 
 		NSLog(@"[Copilot] Range: %d:%d → %d:%d", startLine, startChar, endLine, endChar);
 
-		size_t from = documentView->convert(text::pos_t(startLine, startChar));
-		size_t to   = documentView->convert(text::pos_t(endLine, endChar));
+		size_t from = lspPositionToOffset(*documentView, startLine, startChar);
+		size_t to   = lspPositionToOffset(*documentView, endLine, endChar);
 		documentView->set_ranges(ng::range_t(from, to));
 	}
 	else
@@ -262,13 +262,13 @@
 		return;
 
 	size_t caret = documentView->ranges().last().last.index;
-	text::pos_t pos = documentView->convert(caret);
+	lsp_position_t pos = lspPosition(*documentView, caret);
 
 	__weak OakTextView* weakSelf = self;
 	size_t requestCaret = caret;
 	_ghostTextRequestId = [copilot requestCompletionForDocument:doc
 	                                                       line:pos.line
-	                                                  character:pos.column
+	                                                  character:pos.character
 	                                                 completion:^(NSArray<NSDictionary*>* items) {
 		OakTextView* strongSelf = weakSelf;
 		if(!strongSelf || !strongSelf->documentView)
@@ -287,7 +287,7 @@
 		if(items.count == 1 || suppressPopup)
 			[strongSelf showGhostText:items[0]];
 		else
-			[strongSelf showCopilotCompletionPopup:items cursorCharacter:pos.column];
+			[strongSelf showCopilotCompletionPopup:items cursorCharacter:pos.character];
 	}];
 }
 
@@ -317,11 +317,11 @@
 	if(range)
 	{
 		size_t caret = documentView->ranges().last().last.index;
-		text::pos_t caretPos = documentView->convert(caret);
+		NSUInteger caretCharacter = lspPosition(*documentView, caret).character;
 		NSUInteger rangeStartChar = [range[@"start"][@"character"] unsignedIntegerValue];
-		if(caretPos.column > rangeStartChar)
+		if(caretCharacter > rangeStartChar)
 		{
-			NSUInteger prefixLen = caretPos.column - rangeStartChar;
+			NSUInteger prefixLen = caretCharacter - rangeStartChar;
 			if(prefixLen < insertText.length)
 				insertText = [insertText substringFromIndex:prefixLen];
 		}
@@ -404,8 +404,8 @@
 		int endLine   = [range[@"end"][@"line"] intValue];
 		int endChar   = [range[@"end"][@"character"] intValue];
 
-		size_t from = documentView->convert(text::pos_t(startLine, startChar));
-		size_t to   = documentView->convert(text::pos_t(endLine, endChar));
+		size_t from = lspPositionToOffset(*documentView, startLine, startChar);
+		size_t to   = lspPositionToOffset(*documentView, endLine, endChar);
 		documentView->set_ranges(ng::range_t(from, to));
 		documentView->insert(to_s(fullInsertText));
 	}

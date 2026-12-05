@@ -39,7 +39,7 @@
 	NSUInteger prefixLen = prefix.length;
 	[[LSPManager sharedManager] requestCompletionsForDocument:doc
 		line:pos.line
-		character:pos.column
+		character:lspPosition(*documentView, caret).character
 		prefix:prefix
 		completion:^(NSArray<NSDictionary*>* suggestions) {
 			OakTextView* strongSelf = weakSelf;

@@ -350,15 +350,8 @@ struct diagnostic_banner_t
 	NSString* _pendingRenameNewName;
 	size_t _renameRevision;
 	size_t _renameCaret;
-	text::pos_t _renamePos;
+	NSUInteger _renameLine, _renameCharacter; // LSP position (UTF-16 character)
 
-	// Nilable one-shot flag: set before applyWorkspaceEdit so handleApplyEditRequest
-	// can auto-ACK the server's mirrored workspace/applyEdit request. Block (not BOOL)
-	// to allow future post-edit logic (e.g. scroll to change, toast).
-	void (^_codeActionEditCompletion)(void);
-
-	// = LSP Workspace Edit (S3: instance-scoped, replaces static local) =
-	id _lastHandledWorkspaceEditRequestId;
 
 	// = Copilot =
 	BOOL _copilotCompletionActive;

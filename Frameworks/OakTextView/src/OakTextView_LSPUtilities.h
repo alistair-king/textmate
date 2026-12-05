@@ -4,6 +4,8 @@
 #import "OakTextView_Private.h"
 #import <OakAppKit/OakPopOutAnimation.h>
 #import <OakFoundation/NSString Additions.h>
+#import <document/OakDocumentController.h>
+#import <text/utf16.h>
 
 static ng::ranges_t merge (ng::ranges_t lhs, ng::ranges_t const& rhs)
 {
@@ -103,13 +105,46 @@ private:
 
 #define AUTO_REFRESH refresh_helper_t _dummy(self, documentView)
 
+// LSP positions count UTF-16 code units within a line (the only encoding we
+// offer servers), TextMate's offsets and text::pos_t columns count bytes:
+// convert every position sent to or received from a server.
+
+struct lsp_position_t
+{
+	NSUInteger line, character;
+};
+
+inline lsp_position_t lspPosition (ng::buffer_api_t const& buffer, size_t offset)
+{
+	size_t const line = buffer.convert(offset).line;
+	size_t const bol  = buffer.begin(line);
+	return { line, utf16::column_for_offset(buffer.substr(bol, offset), offset - bol) };
+}
+
 inline size_t lspPositionToOffset (ng::buffer_api_t const& buffer, NSInteger line, NSInteger character)
 {
 	if(line < 0)
 		return 0;
 	if(line >= (NSInteger)buffer.lines())
 		return buffer.size();
-	return std::min(buffer.convert(text::pos_t(line, std::max<NSInteger>(0, character))), buffer.size());
+	size_t const bol = buffer.begin(line);
+	return bol + utf16::offset_for_column(buffer.substr(bol, buffer.eol(line)), std::max<NSInteger>(0, character));
+}
+
+// The byte column for an LSP character on a line of text.
+inline size_t lspByteColumn (NSString* lineText, NSUInteger character)
+{
+	return utf16::offset_for_column(to_s(lineText ?: @""), character);
+}
+
+// A location a server reported in some file: the line's text comes from the
+// open document if there is one, else from disk.
+inline text::pos_t lspPositionInFile (NSString* path, NSUInteger line, NSUInteger character)
+{
+	OakDocument* doc = [OakDocumentController.sharedInstance documentWithPath:path];
+	NSString* content = doc.isLoaded ? doc.content : [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+	NSArray<NSString*>* lines = [[content ?: @"" stringByReplacingOccurrencesOfString:@"\r" withString:@""] componentsSeparatedByString:@"\n"];
+	return text::pos_t(line, line < lines.count ? lspByteColumn(lines[line], character) : 0);
 }
 
 inline std::multimap<std::pair<size_t, size_t>, std::string> replacementsFromTextEdits (ng::buffer_api_t const& buffer, NSArray<NSDictionary*>* edits)
