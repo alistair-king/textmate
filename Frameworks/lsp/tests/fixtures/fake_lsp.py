@@ -81,6 +81,11 @@ class FakeLSP:
 		self.f7_didchange_time = None
 		self.f7_deadline = None
 
+		# l1: initialize answered late; l2: shutdown then exit
+		self.l1_pending_init = None  # (id, when to answer)
+		self.l1_initialized = False
+		self.l2_shutdown_seen = False
+
 		# f8
 		self.f8_didclose_time = None
 		self.f8_deadline = None
@@ -165,7 +170,11 @@ class FakeLSP:
 
 	def handle_request(self, msg):
 		method = msg["method"]
-		if method == "initialize":
+		if method == "initialize" and self.scenario == "l1_slow_init":
+			# Slower than the client's old five one-second didOpen retries.
+			self.initialize_id = msg["id"]
+			self.l1_pending_init = (msg["id"], self.now() + 7.0)
+		elif method == "initialize":
 			self.initialize_id = msg["id"]
 			self.send({
 				"jsonrpc": "2.0",
@@ -178,6 +187,7 @@ class FakeLSP:
 		elif method == "textDocument/diagnostic":
 			self.on_diagnostic(msg)
 		elif method == "shutdown":
+			self.l2_shutdown_seen = True
 			self.send({"jsonrpc": "2.0", "id": msg["id"], "result": None})
 		else:
 			# Never leave a client request hanging.
@@ -208,7 +218,17 @@ class FakeLSP:
 			pass
 		elif method == "textDocument/didOpen":
 			self.uri = params.get("textDocument", {}).get("uri")
+			if self.scenario == "l1_slow_init":
+				text = params.get("textDocument", {}).get("text", "")
+				if not self.l1_initialized:
+					self.set_verdict("FAIL", "didOpen before the initialize result")
+				elif "late" not in text:
+					self.set_verdict("FAIL", "didOpen without the text edited meanwhile: %r" % text)
+				else:
+					self.set_verdict("PASS", "didOpen after initialize, with the current text")
 		elif method == "textDocument/didChange":
+			if self.scenario == "l1_slow_init" and self.uri is None:
+				self.set_verdict("FAIL", "didChange before didOpen (or before initialize)")
 			self.on_did_change()
 		elif method == "textDocument/didSave":
 			pass
@@ -217,6 +237,11 @@ class FakeLSP:
 		elif method == "$/cancelRequest":
 			self.on_cancel(params.get("id"))
 		elif method == "exit":
+			if self.scenario == "l2_shutdown":
+				if self.l2_shutdown_seen:
+					self.set_verdict("PASS", "shutdown request, then exit notification")
+				else:
+					self.set_verdict("FAIL", "exit without a shutdown request first")
 			self.finish()
 			sys.exit(0)
 
@@ -346,6 +371,12 @@ class FakeLSP:
 
 	# ---------------------------------------------------------------- timers
 	def poll(self):
+		if self.l1_pending_init and self.now() >= self.l1_pending_init[1]:
+			request_id = self.l1_pending_init[0]
+			self.l1_pending_init = None
+			self.l1_initialized = True
+			self.send({"jsonrpc": "2.0", "id": request_id,
+				"result": {"capabilities": self.capabilities(), "serverInfo": {"name": "fake-lsp", "version": "0.1"}}})
 		now = self.now()
 
 		if self.scenario == "f3_supersede" and self.f3_deadline and now > self.f3_deadline:
@@ -402,13 +433,19 @@ class FakeLSP:
 		self.finish()
 
 
+SERVER = None
+
 def _on_sigterm(signum, frame):
+	# l2: the client must say shutdown and exit before ending the process.
+	if SERVER and SERVER.scenario == "l2_shutdown":
+		SERVER.set_verdict("FAIL", "terminated (SIGTERM) before the exit notification")
 	raise SystemExit(0)
 
 
 def main():
 	signal.signal(signal.SIGTERM, _on_sigterm)
-	server = FakeLSP(SCENARIO, RESULT_FILE)
+	global SERVER
+	server = SERVER = FakeLSP(SCENARIO, RESULT_FILE)
 	try:
 		server.run()
 	except SystemExit:

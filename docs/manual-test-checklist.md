@@ -1,0 +1,101 @@
+# Manual test checklist
+
+The automated tests (`ctest` in `build-debug`) cover the editor's frameworks,
+Compare, textmate-mcp, and A2A routing. Some behaviour can only be seen in the
+running app: windows, menus, drag and drop, Settings, and real agents or
+language servers. Run through these before a release, or after changing the
+area concerned. Each check says what to do and what you should see.
+
+Use a release build (`make release`), installed in `/Applications`, so that
+`mate`, the `tm-*` launchers and Settings behave as for users.
+
+## Release build
+
+- [ ] **Embedded helpers are current.** Change only `Applications/mate/src/mate.mm`
+  (e.g. a comment), run `make release`, and compare
+  `build-release/Applications/mate/mate` with
+  `TextMate.app/Contents/MacOS/mate`: the app's copy is newer (it differs only
+  by its signature).
+
+## Agents and reviews (A2A)
+
+- [ ] **A review between two agents.** In one project, open two terminal tabs:
+  `tm-claude` and `tm-codex`. Ask the first to make a small change and request a
+  review. The second tab shows "TextMate: review request … is waiting", its
+  agent claims and answers it, and the first agent receives the findings.
+- [ ] **A reviewer that cannot be prompted.** With only GitHub Copilot
+  (`tm-copilot`) as the other agent, request a review: it fails at once with
+  `reviewer_unpromptable`, naming how to start a reviewer that reports status.
+- [ ] **A long review.** Have the reviewer take more than ten minutes: the
+  requester gets `inProgress` and continues with `a2a_wait_review`.
+- [ ] **Return releases a held prompt.** In the reviewer's tab, type something
+  and delete it, then request a review from the other tab: nothing is typed.
+  Press Return on the empty line: the review request is typed within ~2 s.
+- [ ] **Status reports.** A Codex tab shows a status icon (spinner while
+  working). If not, `~/Library/Logs/TextMate/agent-status.log` says why.
+
+## Language servers (LSP)
+
+Use a project with a language server (e.g. TypeScript, Python, Rust).
+
+- [ ] **Non-ASCII lines.** On a line with `é` or an emoji before the cursor,
+  hover, Go to Definition and completion refer to the right symbol, and Rename
+  replaces exactly the symbol.
+- [ ] **Rename across files.** Rename a symbol used in another file that is
+  open with unsaved changes: that buffer is edited (undoably), its unsaved
+  changes are kept, and the file on disk is not rewritten.
+- [ ] **Slow server.** Open a project whose server takes long to start (e.g.
+  jdtls, a large Rust workspace): once it is ready, hover and diagnostics work
+  for documents opened before then.
+- [ ] **Restart.** Restart the server: the old one exits normally (no
+  "terminated" in its log) and diagnostics come back.
+
+## Formatters
+
+- [ ] **The prompt.** In a project whose `.tm_properties` sets
+  `formatCommand`, save a file: "Run this formatter?" appears once. Run formats;
+  Don't Run saves unformatted. Saving again does not ask.
+- [ ] **Settings → Formatters.** The command is listed with its answer. Untick
+  Allowed: the next save does not format. Remove it: the next save asks again.
+- [ ] **Bookmarks survive formatting.** Set bookmarks, save with a formatter
+  that changes one line elsewhere: the bookmarks stay.
+
+## Compare
+
+- [ ] **Files under /tmp.** `tm-compare /tmp/a.txt /tmp/b.txt`, copy a change,
+  ⌘S: it saves (paths show as `/private/tmp/…`).
+- [ ] **A symlinked file.** Drop a symlink to a file (e.g. `~/.zshrc` from a
+  dotfiles repository) and another file onto New Comparison: a text diff, not
+  "symbolic link".
+- [ ] **Nested worktree.** Compare a repository with a worktree inside it
+  (e.g. `.worktrees/feature`), edit a file in the worktree in TextMate: the
+  comparison refreshes.
+
+## Terminal panel
+
+- [ ] **Drag the last tab away.** Detach a terminal tab into its own window,
+  then drag that tab back into the first window's terminal tab bar: the
+  detached window closes.
+- [ ] **Groups and placement.** Settings → Terminal Panel: open a group from
+  View → Terminal Panel; change the placement: every window's panel moves.
+
+## Find and the file browser
+
+- [ ] **Where menu.** In Find in Folder, open the Where menu on a large folder
+  (e.g. your home folder): it opens without a noticeable pause.
+- [ ] **Replace All after editing.** Find in Folder, open one result's file and
+  type a line above the match, then Replace All: that file is skipped and the
+  status line says so; others are replaced.
+- [ ] **Replace in the file browser.** Move a file into a folder that has one
+  with the same name, choose Replace: the old one is in the Trash.
+- [ ] **Drag from another volume.** Drag a file from an external disk (Finder)
+  into the file browser: it is copied, not moved, as the cursor shows.
+
+## HTML output and commands
+
+- [ ] **Auto-scroll.** Run a bundle command that streams long HTML output
+  (e.g. a build): the window follows the end.
+- [ ] **Cancel.** Start a long `TextMate.system` command from HTML output and
+  cancel it: the command and the processes it started stop.
+- [ ] **Clipboard history.** Copy several items, open Clipboard History: they
+  are all there; flag a mixed selection twice: no entry shows its text twice.
