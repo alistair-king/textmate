@@ -38,6 +38,24 @@ static NSMutableArray* FoldersAtPath (NSString* folder)
 	return res;
 }
 
+// Whether a folder has a subfolder FoldersAtPath() would list, stopping at the
+// first: called for every item of a submenu, on the main thread, where listing
+// and sorting each child in full froze the menu on large or network folders.
+static BOOL HasSubfolders (NSString* folder)
+{
+	std::string const startPath = to_s(folder);
+	for(auto entry : path::entries(startPath, "*"))
+	{
+		if(entry->d_type != DT_DIR)
+			continue;
+		struct stat buf;
+		std::string const path = path::join(startPath, entry->d_name);
+		if(lstat(path.c_str(), &buf) == 0 && S_ISDIR(buf.st_mode) && !(buf.st_flags & UF_HIDDEN) && ![NSWorkspace.sharedWorkspace isFilePackageAtPath:[NSString stringWithCxxString:path]])
+			return YES;
+	}
+	return NO;
+}
+
 @implementation FFFolderMenu
 + (instancetype)sharedInstance
 {
@@ -71,7 +89,7 @@ static NSMutableArray* FoldersAtPath (NSString* folder)
 		[menuItem setIconForFile:path];
 		[menuItem setRepresentedObject:path];
 
-		if([FoldersAtPath(path) count])
+		if(HasSubfolders(path))
 			[self addSubmenuForDirectoryAtPath:path toMenuItem:menuItem];
 	}
 
