@@ -11,14 +11,15 @@
 	if(self = [super init])
 	{
 		_webView = webView;
-		[self injectAutoScrollScript];
 	}
 	return self;
 }
 
-- (void)injectAutoScrollScript
+// Evaluated before the load started, it ran in the previous document and was
+// lost with it, so streaming output never scrolled.
+- (void)install
 {
-	// Inject at document start, observe document.documentElement which exists before <body>.
+	// At commit, document.documentElement exists before <body>.
 	// MutationObserver auto-scrolls to bottom when content is appended,
 	// but stops if user scrolls away from bottom.
 	NSString* js = @"(function() {"

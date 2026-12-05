@@ -130,12 +130,15 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 	NSTask* _task;
 	NSSet<NSString*>* _languageQueries;
 	NSPipe* _stdinPipe;
+	dispatch_queue_t _writeQueue; // serial: messages keep their order
 	NSPipe* _stdoutPipe;
 	NSPipe* _stderrPipe;
 	dispatch_queue_t _readQueue;
 	int _nextRequestId;
 	NSString* _serverName;
 	BOOL _initialized;
+	// didOpen waits for the initialize result: servers like jdtls take long to start.
+	NSMutableArray<NSArray*>* _pendingOpens; // (document, languageId)
 	int _initializeRequestId;
 	BOOL _indexing;
 	BOOL _documentFormattingProvider;
@@ -219,6 +222,7 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 		_diagnosticPendingURIs  = [NSMutableSet new];
 
 		_stdinPipe  = [NSPipe pipe];
+		_writeQueue = dispatch_queue_create("com.macromates.lsp.write", DISPATCH_QUEUE_SERIAL);
 		_stdoutPipe = [NSPipe pipe];
 		_stderrPipe = [NSPipe pipe];
 
@@ -326,10 +330,19 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 	NSMutableData* data = [NSMutableData dataWithBytes:header.UTF8String length:strlen(header.UTF8String)];
 	[data appendBytes:body.c_str() length:body.size()];
 
-	// The server may exit after the isRunning check; writeData: would raise.
-	NSError* error;
-	if(![_stdinPipe.fileHandleForWriting writeData:data error:&error])
-		[self postLog:[NSString stringWithFormat:@"Write failed: %@", error.localizedDescription] source:@"error"];
+	// Written off the main thread: a write blocks once the pipe is full, until the
+	// server reads, and a busy single-threaded server (indexing) stalled typing.
+	// The server may exit meanwhile; writeData: would raise.
+	NSFileHandle* handle = _stdinPipe.fileHandleForWriting;
+	__weak LSPClient* weakSelf = self;
+	dispatch_async(_writeQueue, ^{
+		NSError* error;
+		if(![handle writeData:data error:&error])
+		{
+			NSString* message = [NSString stringWithFormat:@"Write failed: %@", error.localizedDescription];
+			dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf postLog:message source:@"error"]; });
+		}
+	});
 }
 
 - (void)sendRequest:(NSString*)method params:(json)params
@@ -878,6 +891,11 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 			json settings = _initOptionsJSON.length ? json::parse(_initOptionsJSON.UTF8String, nullptr, false) : json::object();
 			[self sendNotification:@"workspace/didChangeConfiguration" params:{{"settings", settings}}];
 
+			NSArray<NSArray*>* pendingOpens = _pendingOpens;
+			_pendingOpens = nil;
+			for(NSArray* open in pendingOpens) // with their text as it is now
+				[self openDocument:open[0] languageId:open[1]];
+
 			if([_delegate respondsToSelector:@selector(lspClientDidInitialize:)])
 				[_delegate lspClientDidInitialize:self];
 
@@ -1255,15 +1273,11 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 	NSAssert(NSThread.isMainThread, @"openDocument:languageId:retryCount: must run on the main thread");
 	if(!_initialized)
 	{
-		if(retryCount >= 5)
-		{
-			[self postLog:[NSString stringWithFormat:@"Server failed to initialize after %d retries, giving up on didOpen", retryCount] source:@"error"];
-			return;
-		}
-		[self postLog:[NSString stringWithFormat:@"Not yet initialized, deferring didOpen (attempt %d)", retryCount + 1] source:@"event"];
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-			[self openDocument:document languageId:languageId retryCount:retryCount + 1];
-		});
+		// Sent once the server has initialized, however long that takes (it was given
+		// up after five seconds, leaving the document unknown to the server).
+		[self postLog:@"Not yet initialized, deferring didOpen" source:@"event"];
+		_pendingOpens = _pendingOpens ?: [NSMutableArray array];
+		[_pendingOpens addObject:@[ document, languageId ?: @"plaintext" ]];
 		return;
 	}
 
@@ -1301,6 +1315,8 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 - (void)documentDidChange:(OakDocument*)document version:(int)version
 {
 	NSAssert(NSThread.isMainThread, @"documentDidChange:version: must run on the main thread");
+	if(!_initialized) // the protocol forbids it before initialize; the deferred didOpen sends the current text
+		return;
 	NSString* path = document.path;
 	if(!path)
 		return;
@@ -2469,17 +2485,16 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 	[self postLog:@"Shutting down server" source:@"event"];
 	[self sendRequest:@"shutdown" params:nullptr];
 
-	// Give server 2s to respond, then send exit
-	__weak LSPClient* weakSelf = self;
+	// Give server 2s to respond, then send exit. The blocks keep this client alive:
+	// its manager lets go of it on shutdown, and dealloc would terminate the server
+	// before the exit notification (restart and quit then killed it mid-write).
+	LSPClient* client = self;
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-		LSPClient* strongSelf = weakSelf;
-		if(!strongSelf)
-			return;
-		[strongSelf sendNotification:@"exit" params:nullptr];
+		if(client->_task.isRunning)
+			[client sendNotification:@"exit" params:nullptr];
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-			LSPClient* innerSelf = weakSelf;
-			if(innerSelf && innerSelf->_task.isRunning)
-				[innerSelf->_task terminate];
+			if(client->_task.isRunning)
+				[client->_task terminate];
 		});
 	});
 }

@@ -951,7 +951,7 @@ static void TestLiveRefreshAndSearch (compare_fixture_t const& fixture)
 static void TestSyntaxHighlighting ()
 {
 	compare_fixture_t folders;
-	NSString* base = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"compare-syntax-window-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	NSString* base = [CompareTemporaryDirectory() stringByAppendingPathComponent:[@"compare-syntax-window-" stringByAppendingString:NSUUID.UUID.UUIDString]];
 	folders.left  = [base stringByAppendingPathComponent:@"left"];
 	folders.right = [base stringByAppendingPathComponent:@"right"];
 	CHECK(compare_fixture::write(folders.left,  @"code.cmpt", @"// note\nkeyword one\n") == nil);
@@ -1361,7 +1361,7 @@ static void TestUnsavedCopies (compare_fixture_t const& fixture)
 // copies changes, undoes them and follows edits to those two files only.
 static void TestFilePair ()
 {
-	NSString* base = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"compare-files-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	NSString* base = [CompareTemporaryDirectory() stringByAppendingPathComponent:[@"compare-files-" stringByAppendingString:NSUUID.UUID.UUIDString]];
 	NSString* leftFolder  = [base stringByAppendingPathComponent:@"left"];
 	NSString* rightFolder = [base stringByAppendingPathComponent:@"right"];
 	for(NSString* folder in @[ leftFolder, rightFolder ])
@@ -1545,11 +1545,11 @@ static void TestChooser (compare_fixture_t const& fixture)
 
 	// ⇄ swaps them.
 	[NSApp sendAction:@selector(swapSides:) to:chooser from:nil];
-	CHECK([chooser.leftPath isEqualToString:fixture.right] && [chooser.rightPath isEqualToString:fixture.left]);
+	CHECK([chooser.leftPath isEqualToString:fixture.right.stringByStandardizingPath] && [chooser.rightPath isEqualToString:fixture.left.stringByStandardizingPath]); // the chooser standardizes (/private/var → /var)
 	[NSApp sendAction:@selector(swapSides:) to:chooser from:nil];
 
 	[chooser.compareButton performClick:nil];
-	CHECK([compared isEqual:(@[ fixture.left, fixture.right ])]);
+	CHECK([compared isEqual:(@[ fixture.left.stringByStandardizingPath, fixture.right.stringByStandardizingPath ])]);
 	CHECK(!chooser.window.isVisible);
 }
 
@@ -1558,7 +1558,7 @@ static void TestChooser (compare_fixture_t const& fixture)
 // beside unchanged rows).
 static void TestStripFollowsRows ()
 {
-	NSString* base = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"compare-strip-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	NSString* base = [CompareTemporaryDirectory() stringByAppendingPathComponent:[@"compare-strip-" stringByAppendingString:NSUUID.UUID.UUIDString]];
 	[NSFileManager.defaultManager createDirectoryAtPath:base withIntermediateDirectories:YES attributes:nil error:nil];
 	NSString* left  = [base stringByAppendingPathComponent:@"left.txt"];
 	NSString* right = [base stringByAppendingPathComponent:@"right.txt"];
@@ -1644,7 +1644,7 @@ static void TestFileLoadingIndicator (compare_fixture_t const& fixture)
 
 	// A large file in a language with a grammar: the lines are counted as
 	// they are highlighted.
-	NSString* base = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"compare-large-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	NSString* base = [CompareTemporaryDirectory() stringByAppendingPathComponent:[@"compare-large-" stringByAppendingString:NSUUID.UUID.UUIDString]];
 	[NSFileManager.defaultManager createDirectoryAtPath:base withIntermediateDirectories:YES attributes:nil error:nil];
 	NSMutableString* text = [NSMutableString string];
 	for(int i = 0; i < 20000; ++i)
@@ -1772,7 +1772,7 @@ static void TestFindInFile (compare_fixture_t const& fixture)
 	[controller close];
 
 	// A match out of view is scrolled to, both sides together.
-	NSString* base = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"compare-find-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	NSString* base = [CompareTemporaryDirectory() stringByAppendingPathComponent:[@"compare-find-" stringByAppendingString:NSUUID.UUID.UUIDString]];
 	[NSFileManager.defaultManager createDirectoryAtPath:base withIntermediateDirectories:YES attributes:nil error:nil];
 	NSMutableString* text = [NSMutableString string];
 	for(int i = 1; i <= 400; ++i)
@@ -1804,7 +1804,7 @@ static void TestFindInFile (compare_fixture_t const& fixture)
 // A first change far down: both sides open scrolled to it, together.
 static void TestScrollToDistantChange ()
 {
-	NSString* base = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"compare-scroll-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	NSString* base = [CompareTemporaryDirectory() stringByAppendingPathComponent:[@"compare-scroll-" stringByAppendingString:NSUUID.UUID.UUIDString]];
 	[NSFileManager.defaultManager createDirectoryAtPath:base withIntermediateDirectories:YES attributes:nil error:nil];
 	NSMutableString* text = [NSMutableString string];
 	for(int i = 1; i <= 400; ++i)
@@ -1859,7 +1859,7 @@ static NSRange RangeAfter (NSString* string, NSString* prefix, NSString* word)
 static void TestLanguageServer ()
 {
 	compare_fixture_t folders;
-	NSString* base = CompareCanonicalPath(NSTemporaryDirectory());
+	NSString* base = CompareCanonicalPath(CompareTemporaryDirectory());
 	base = [base stringByAppendingPathComponent:[@"compare-lsp-" stringByAppendingString:NSUUID.UUID.UUIDString]];
 	folders.left  = [base stringByAppendingPathComponent:@"left"];
 	folders.right = [base stringByAppendingPathComponent:@"right"];

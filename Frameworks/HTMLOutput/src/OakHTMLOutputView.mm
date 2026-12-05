@@ -168,6 +168,11 @@
 	[self setUpdatesProgress:!self.isRunningCommand];
 }
 
+- (void)webView:(WKWebView*)webView didCommitNavigation:(WKNavigation*)navigation
+{
+	[self.autoScrollHelper install];
+}
+
 - (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)navigation
 {
 	self.runningCommand = NO;
