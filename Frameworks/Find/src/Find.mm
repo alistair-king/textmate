@@ -18,6 +18,7 @@
 #import <OakAppKit/OakUIConstructionFunctions.h>
 #import <MenuBuilder/MenuBuilder.h>
 #import <Preferences/Keys.h>
+#include <zlib.h>
 #import <ns/ns.h>
 #import <text/types.h>
 #import <text/utf8.h>
@@ -46,6 +47,16 @@ enum FindActionTag
 	FindActionReplaceSelected,
 	FindActionReplace,
 };
+
+// As OakDocument computes it for the matches of a search.
+static uint32_t Checksum (OakDocument* document)
+{
+	__block uLong crc = ::crc32(0, nullptr, 0);
+	[document enumerateByteRangesUsingBlock:^(char const* bytes, NSRange byteRange, BOOL* stop){
+		crc = ::crc32(crc, reinterpret_cast<Bytef const*>(bytes), byteRange.length);
+	}];
+	return static_cast<uint32_t>(crc);
+}
 
 @implementation FindMatch
 - (instancetype)initWithUUID:(NSUUID*)uuid firstRange:(text::range_t const&)firstRange lastRange:(text::range_t const&)lastRange
@@ -946,7 +957,7 @@ static NSButton* OakCreateHistoryButton (NSString* toolTip)
 			case FindActionReplaceAll:
 			case FindActionReplaceSelected:
 			{
-				NSUInteger replaceCount = 0, fileCount = 0;
+				NSUInteger replaceCount = 0, fileCount = 0, skippedCount = 0;
 				std::string replaceString = to_s(self.replaceString);
 
 				for(FFResultNode* parent in _results.children)
@@ -967,13 +978,20 @@ static NSButton* OakCreateHistoryButton (NSString* toolTip)
 					{
 						if(doc.isLoaded)
 						{
-							[doc performReplacements:replacements checksum:parent.match.checksum];
+							// performReplacements:checksum: checks the checksum only for documents not loaded
+							if(Checksum(doc) != parent.match.checksum || ![doc performReplacements:replacements checksum:parent.match.checksum])
+							{
+								[parent.children setValue:nil forKey:@"replaceString"];
+								++skippedCount; // edited since the search
+								continue;
+							}
 						}
 						else
 						{
 							if(![doc performReplacements:replacements checksum:parent.match.checksum])
 							{
 								[parent.children setValue:nil forKey:@"replaceString"];
+								++skippedCount; // changed on disk since the search
 								continue;
 							}
 
@@ -989,7 +1007,10 @@ static NSButton* OakCreateHistoryButton (NSString* toolTip)
 						++fileCount;
 					}
 				}
-				self.statusString = [NSString stringWithFormat:@"%@ replacement%@ made across %@ file%@.", [NSNumberFormatter localizedStringFromNumber:@(replaceCount) numberStyle:NSNumberFormatterDecimalStyle], replaceCount == 1 ? @"" : @"s", [NSNumberFormatter localizedStringFromNumber:@(fileCount) numberStyle:NSNumberFormatterDecimalStyle], fileCount == 1 ? @"" : @"s"];
+				NSString* status = [NSString stringWithFormat:@"%@ replacement%@ made across %@ file%@.", [NSNumberFormatter localizedStringFromNumber:@(replaceCount) numberStyle:NSNumberFormatterDecimalStyle], replaceCount == 1 ? @"" : @"s", [NSNumberFormatter localizedStringFromNumber:@(fileCount) numberStyle:NSNumberFormatterDecimalStyle], fileCount == 1 ? @"" : @"s"];
+				if(skippedCount)
+					status = [status stringByAppendingFormat:@" %@ file%@ changed since the search %@ skipped.", [NSNumberFormatter localizedStringFromNumber:@(skippedCount) numberStyle:NSNumberFormatterDecimalStyle], skippedCount == 1 ? @"" : @"s", skippedCount == 1 ? @"was" : @"were"];
+				self.statusString = status;
 			}
 			break;
 
