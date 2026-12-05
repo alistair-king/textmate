@@ -159,8 +159,8 @@ static NSArray<NSString*>* ApprovedCommands ()
 {
 	[super viewWillAppear];
 	_approvedCommands = ApprovedCommands(); // answered from the editor meanwhile
-	[_approvalsTableView reloadData];
-	_removeApprovalButton.enabled = NO;
+	[_approvalsTableView reloadData]; // keeps the selection, so Remove follows it
+	_removeApprovalButton.enabled = _approvalsTableView.selectedRow != -1;
 }
 
 - (void)setAnswer:(id)answer forCommand:(NSString*)command
