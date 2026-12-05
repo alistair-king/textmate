@@ -1,4 +1,5 @@
 #import "OakSystemCommandURLSchemeHandler.h"
+#import "HOLocalContent.h"
 #import <io/exec.h>
 #import <oak/oak.h>
 
@@ -8,9 +9,18 @@
 // This preserves the synchronous TextMate.system(cmd, null) behavior the Git bundle depends on.
 
 @implementation OakSystemCommandURLSchemeHandler
+{
+	NSMutableSet* _runningTasks; // WebKit raises when a stopped task is answered
+}
 
 - (void)webView:(WKWebView*)webView startURLSchemeTask:(id<WKURLSchemeTask>)urlSchemeTask
 {
+	if(_disabled || !HORequestIsFromLocalContent(urlSchemeTask.request))
+	{
+		[self respondToTask:urlSchemeTask withJSON:@{ @"outputString": @"", @"errorString": @"TextMate.system is not available to this page", @"status": @(-1) }];
+		return;
+	}
+
 	// The command is passed as the request body (POST) or URL query parameter (GET)
 	NSString* command = nil;
 
@@ -42,11 +52,7 @@
 		return;
 	}
 
-	// Execute synchronously in the current (background) context
-	// io::spawn + waitpid to collect output
-	std::map<std::string, std::string> env = _environment;
-	io::process_t process = io::spawn(std::vector<std::string>{ "/bin/sh", "-c", [command UTF8String] }, env);
-
+	io::process_t process = io::spawn(std::vector<std::string>{ "/bin/sh", "-c", [command UTF8String] }, _environment);
 	if(!process)
 	{
 		NSDictionary* errorResult = @{
@@ -60,32 +66,35 @@
 
 	// Close stdin immediately for synchronous commands
 	if(process.in != -1)
-	{
 		close(process.in);
-		process.in = -1;
-	}
 
-	// Read stdout and stderr
-	std::string stdoutStr, stderrStr;
-	io::exhaust_fd(process.out, &stdoutStr);
-	io::exhaust_fd(process.err, &stderrStr);
+	// The page waits (synchronous XMLHttpRequest), TextMate does not: run the
+	// command off the main thread, reading stdout and stderr together so a
+	// full pipe cannot stall it.
+	_runningTasks = _runningTasks ?: [NSMutableSet set];
+	[_runningTasks addObject:urlSchemeTask];
 
-	int status = 0;
-	if(waitpid(process.pid, &status, 0) != process.pid)
-		perror("OakSystemCommandURLSchemeHandler: waitpid");
+	__block std::string stdoutStr, stderrStr;
+	__block int status = 0;
+	dispatch_group_t group = dispatch_group_create();
+	dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+	dispatch_group_async(group, queue, ^{ io::exhaust_fd(process.out, &stdoutStr); });
+	dispatch_group_async(group, queue, ^{ io::exhaust_fd(process.err, &stderrStr); });
+	dispatch_group_async(group, queue, ^{
+		if(waitpid(process.pid, &status, 0) != process.pid)
+			perror("OakSystemCommandURLSchemeHandler: waitpid");
+	});
 
-	int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+	dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+		if(![_runningTasks containsObject:urlSchemeTask])
+			return;
+		[_runningTasks removeObject:urlSchemeTask];
 
-	NSString* outStr = [NSString stringWithUTF8String:stdoutStr.c_str()] ?: @"";
-	NSString* errStr = [NSString stringWithUTF8String:stderrStr.c_str()] ?: @"";
-
-	NSDictionary* result = @{
-		@"outputString": outStr,
-		@"errorString": errStr,
-		@"status": @(exitCode)
-	};
-
-	[self respondToTask:urlSchemeTask withJSON:result];
+		int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+		NSString* outStr = [NSString stringWithUTF8String:stdoutStr.c_str()] ?: @"";
+		NSString* errStr = [NSString stringWithUTF8String:stderrStr.c_str()] ?: @"";
+		[self respondToTask:urlSchemeTask withJSON:@{ @"outputString": outStr, @"errorString": errStr, @"status": @(exitCode) }];
+	});
 }
 
 - (void)respondToTask:(id<WKURLSchemeTask>)urlSchemeTask withJSON:(NSDictionary*)dict
@@ -109,6 +118,6 @@
 
 - (void)webView:(WKWebView*)webView stopURLSchemeTask:(id<WKURLSchemeTask>)urlSchemeTask
 {
-	// Synchronous execution -- nothing to cancel
+	[_runningTasks removeObject:urlSchemeTask]; // the command runs on, unanswered
 }
 @end

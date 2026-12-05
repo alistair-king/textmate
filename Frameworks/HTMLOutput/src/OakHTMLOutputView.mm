@@ -99,6 +99,13 @@
 	}
 }
 
+- (void)setDisableJavaScriptAPI:(BOOL)flag
+{
+	_disableJavaScriptAPI = flag;
+	self.scriptMessageHandler.disabled = flag;
+	self.systemCommandHandler.disabled = flag;
+}
+
 - (void)setContent:(NSString*)someHTML
 {
 	// Save scroll position via JavaScript

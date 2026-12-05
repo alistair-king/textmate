@@ -5,6 +5,7 @@
 @interface HOWKScriptMessageHandler : NSObject <WKScriptMessageHandler>
 @property (nonatomic, weak) id<HOJSBridgeDelegate> delegate;
 @property (nonatomic, weak) WKWebView* webView;
+@property (nonatomic) BOOL disabled; // the command set disableJavaScriptAPI
 - (void)setEnvironment:(const std::map<std::string, std::string>&)variables;
 - (std::map<std::string, std::string> const&)environment;
 - (void)cleanup;
