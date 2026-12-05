@@ -971,7 +971,7 @@ static NSButton* OakCreateHistoryButton (NSString* toolTip)
 						if(child.excluded)
 							continue;
 						child.replaceString = self.replaceString;
-						replacements.emplace(std::make_pair(child.match.first, child.match.last), self.regularExpression ? format_string::expand(replaceString, child.match.captures) : replaceString);
+						replacements.emplace(std::make_pair(child.match.first, child.match.last), child.match.captures.empty() ? replaceString : format_string::expand(replaceString, child.match.captures)); // as the preview: by the search made, not the checkbox now
 					}
 
 					if(OakDocument* doc = parent.document)

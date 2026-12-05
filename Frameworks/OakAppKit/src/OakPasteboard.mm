@@ -151,6 +151,14 @@ static NSArray* RunSQLStatement (sqlite3* db, char const* query, std::map<std::s
 			resultSet = nil;
 	}
 
+	// A statement failed inside BEGIN … END TRANSACTION: end it, or every later BEGIN
+	// fails too and history stops being recorded until TextMate quits.
+	if(!res && !sqlite3_get_autocommit(db))
+	{
+		if(sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr) != SQLITE_OK)
+			os_log_error(kLogSQLite, "sqlite3 rollback: %{public}s", sqlite3_errmsg(db));
+	}
+
 	if(resultSet.count > 1)
 			return resultSet;
 	else	return resultSet.lastObject;
@@ -341,6 +349,7 @@ namespace
 		BOOL memoryDatabase = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisablePersistentClipboardHistory];
 		if(sqlite3_open(memoryDatabase ? ":memory:" : self.databaseURL.fileSystemRepresentation, &db) == SQLITE_OK)
 		{
+			sqlite3_busy_timeout(db, 2000); // another TextMate (e.g. a dev build) may hold the shared file's lock
 			if(os_log_info_enabled(kLogSQLite))
 				os_log_info(kLogSQLite, "Opening sqlite3 database: %{public}@", memoryDatabase ? @":memory:" : self.databaseURL.path.stringByAbbreviatingWithTildeInPath);
 
