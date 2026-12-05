@@ -22,6 +22,9 @@ typedef EditorContextSnapshot* (^EditorContextProvider)(NSString* method, NSDict
 // receives the agent's state as its hooks report it (report_agent_status), and
 // `clear` once its MCP connection ends.
 - (NSDictionary<NSString*, NSString*>*)environmentForSession:(NSUUID*)session provider:(EditorContextProvider)provider input:(void (^)(NSString* key, NSString* text))input status:(void (^)(NSString* state, NSString* kind))status;
+// `promptable` tells whether `input` can reach the session's agent now: it reports
+// its state, so TextMate can tell when to type. Without it, input counts as reaching it.
+- (NSDictionary<NSString*, NSString*>*)environmentForSession:(NSUUID*)session provider:(EditorContextProvider)provider input:(void (^)(NSString* key, NSString* text))input status:(void (^)(NSString* state, NSString* kind))status promptable:(BOOL (^)(void))promptable;
 - (void)revokeSession:(NSUUID*)session;
 // The single definition of a document revision: buffer revision plus a content
 // generation, because undo can rewind the buffer revision to an earlier value.

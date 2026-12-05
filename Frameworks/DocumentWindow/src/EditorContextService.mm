@@ -168,6 +168,9 @@
     return [self environmentForSession:session provider:provider input:nil status:nil];
 }
 - (NSDictionary*)environmentForSession:(NSUUID*)session provider:(EditorContextProvider)provider input:(void (^)(NSString*, NSString*))input status:(void (^)(NSString*, NSString*))status {
+    return [self environmentForSession:session provider:provider input:input status:status promptable:nil];
+}
+- (NSDictionary*)environmentForSession:(NSUUID*)session provider:(EditorContextProvider)provider input:(void (^)(NSString*, NSString*))input status:(void (^)(NSString*, NSString*))status promptable:(BOOL (^)(void))promptable {
     NSAssert(NSThread.isMainThread, @"Register editor context on the main thread");
     if(!_socketPath || !provider) return @{};
     NSString* key = session.UUIDString;
@@ -175,6 +178,7 @@
     NSMutableDictionary* entry = [@{ @"token": token, @"provider": [provider copy] } mutableCopy];
     if(input) entry[@"input"] = [input copy];
     if(status) entry[@"status"] = [status copy];
+    if(promptable) entry[@"promptable"] = [promptable copy];
     _registrations[key] = entry;
     return @{ @"TM_CONTEXT_SOCKET": _socketPath, @"TM_CONTEXT_SESSION": key, @"TM_CONTEXT_TOKEN": token };
 }
@@ -213,6 +217,10 @@
             _a2a.terminalInput = ^(NSString* session, NSString* key, NSString* text){
                 void (^input)(NSString*, NSString*) = weakSelf.registrations[session][@"input"];
                 if(input) input(key, text);
+            };
+            _a2a.terminalAcceptsPrompts = ^BOOL(NSString* session){
+                BOOL (^promptable)(void) = weakSelf.registrations[session][@"promptable"];
+                return !promptable || promptable();
             };
             // A crashed agent sends no SessionEnd; its MCP connection ending is the sure sign
             // that it no longer runs, so its last reported state must not linger.

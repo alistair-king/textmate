@@ -25,14 +25,30 @@ re-review relevant fixes. The agent sends a fixed diff, source worktree, and
 base revision to `a2a_send_review`, omitting `cardUrl`. Supply a stable
 `messageId` for retries of the exact same diff. The tool sends the request
 to the agent in another terminal tab for the same project, the one with the
-fewest reviews in progress, and waits up to eleven minutes for its findings.
-An agent never reviews its own requests, and an agent that is itself waiting
-for a review is not chosen: it cannot take a prompt until its own review is
-answered, so two agents asking each other would both wait until the timeout.
-With no other agent for the project, the request fails with
-`reviewer_unavailable`. When every other agent is waiting for a review, it
-fails with `reviewer_busy`, telling the requesting agent to use `a2a_claim`
-to answer any review waiting for it first.
+fewest reviews in progress, and waits for its findings. An agent never
+reviews its own requests, and an agent that is itself waiting for a review is
+not chosen: it cannot take a prompt until its own review is answered, so two
+agents asking each other would both wait until the timeout. Only an agent
+that reports its state is chosen (see below), since TextMate never types into
+one that does not.
+
+- With no other agent for the project, the request fails with
+  `reviewer_unavailable`.
+- When the only other agents report no state, it fails at once with
+  `reviewer_unpromptable`, naming how to start one that does.
+- When every other agent is waiting for a review, it fails with
+  `reviewer_busy`, telling the requesting agent to use `a2a_claim` to answer
+  any review waiting for it first.
+
+The reviewer has three minutes to claim the request; if it does not (it is
+busy with long work, or waiting for you), the request is canceled and the
+tool returns `review_unclaimed`. A claimed review is never canceled for
+taking long. One call waits at most ten minutes, under the agents' own limit
+on how long a tool may run; if the reviewer is still working then, the tool
+returns `inProgress` with the task's `cardUrl` and `taskId`, and the agent
+calls `a2a_wait_review` with them to wait up to ten more minutes. A
+momentary failure to reach TextMate (it was busy) does not end the wait. If
+the requesting agent's terminal closes, its waiting requests are canceled.
 
 TextMate announces the request by typing a line into the reviewing agent's
 terminal:
@@ -51,7 +67,7 @@ The line is typed only when it cannot disturb you or the agent:
   such as `tm-codex` itself). Keys you press while the agent waits for an
   approval or answer go to that question, so they neither start nor end a
   draft. If you delete a draft instead of sending it, the request waits for
-  your next Return.
+  your next Return; pressing Return on the empty line is enough.
 
 Until then the request waits, and the tab shows a dot whose tooltip says a
 review request is waiting. An agent that does not report its status is never
@@ -73,6 +89,8 @@ The line goes to the program as one bracketed paste followed by Return.
 
 The reviewing agent claims the task, reviews the diff in that tab with its
 existing tool permissions, and replies. You see the review as it happens.
+If it claimed another review instead, TextMate announces the ones still
+waiting again after its reply.
 A retry with the same `messageId` is not announced again.
 `a2a_list_reviewers` shows the connected reviewers and their launch
 directories; `ownSession` marks the requesting terminal.

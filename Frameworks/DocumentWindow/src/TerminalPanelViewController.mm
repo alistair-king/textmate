@@ -345,6 +345,15 @@ typedef NS_ENUM(NSInteger, TerminalDividerDrag) {
 #endif
 }
 
+- (BOOL)acceptsAgentPromptsInSession:(NSUUID*)identifier
+{
+#if HAVE_OAK_SWIFTUI
+	return [_terminalController acceptsAgentPromptsWithSession:identifier];
+#else
+	return NO;
+#endif
+}
+
 - (void)focusTerminal
 {
 #if HAVE_OAK_SWIFTUI

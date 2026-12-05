@@ -19,6 +19,10 @@ struct TerminalAgentPrompts {
     private var atRest = false
     private var blocked = false
     private var userDraft = false
+    /// The agent reports its state (OSC 7501 or hooks), so a prompt can ever be typed.
+    private(set) var reportsStatus = false
+    /// Counts status reports, so a caller can tell whether one arrived meanwhile.
+    private(set) var statusReports = 0
 
     /// What a user keystroke does to the agent's input line.
     enum UserInput { case submit, edit, other }
@@ -34,6 +38,8 @@ struct TerminalAgentPrompts {
     }
 
     mutating func statusChanged(_ states: [TerminalProgramStatusState]) {
+        statusReports += 1
+        reportsStatus = !states.isEmpty
         blocked = states.contains(.blocked)
         atRest = !states.isEmpty && states.allSatisfy { $0 == .idle || $0 == .done || $0 == .error }
     }
