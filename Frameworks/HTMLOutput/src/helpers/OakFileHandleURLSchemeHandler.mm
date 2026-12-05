@@ -39,41 +39,33 @@
 	NSValue* taskKey = [NSValue valueWithNonretainedObject:urlSchemeTask];
 
 	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-		int len;
+		int len = 0;
 		char buf[8192];
 		__block BOOL keepRunning = YES;
 
-		@try {
-			while(keepRunning && (len = read(fileHandle.fileDescriptor, buf, sizeof(buf))) > 0)
-			{
-				NSData* rawData = [NSData dataWithBytes:buf length:len];
-				NSData* data = RewriteFileURLsInAttributes(rawData);
-				dispatch_sync(dispatch_get_main_queue(), ^{
-					if(self->_stoppedTasks[taskKey])
-					{
-						keepRunning = NO;
-					}
-					else
-					{
-						if(data.length > 0)
-							[urlSchemeTask didReceiveData:data];
-					}
-				});
-			}
-		}
-		@catch(NSException* e) {
-			NSData* data = [[NSString stringWithFormat:@"<p>Exception thrown while reading data: %@.</p>",
-				e.reason] dataUsingEncoding:NSUTF8StringEncoding];
+		// read() reports errors by its result: nothing here raises (and OakDebug's
+		// handler would end the app before a @catch could run).
+		while(keepRunning && (len = read(fileHandle.fileDescriptor, buf, sizeof(buf))) > 0)
+		{
+			NSData* rawData = [NSData dataWithBytes:buf length:len];
+			NSData* data = RewriteFileURLsInAttributes(rawData);
 			dispatch_sync(dispatch_get_main_queue(), ^{
-				if(!self->_stoppedTasks[taskKey])
-					[urlSchemeTask didReceiveData:data];
+				if(self->_stoppedTasks[taskKey])
+				{
+					keepRunning = NO;
+				}
+				else
+				{
+					if(data.length > 0)
+						[urlSchemeTask didReceiveData:data];
+				}
 			});
 		}
 
 		if(len == -1)
 			perror("HTMLOutput: read");
 
-		[fileHandle closeFile];
+		[fileHandle closeAndReturnError:nil];
 		dispatch_async(dispatch_get_main_queue(), ^{
 			if(!self->_stoppedTasks[taskKey])
 				[urlSchemeTask didFinish];
