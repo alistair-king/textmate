@@ -88,12 +88,12 @@
 // ===================
 - (void)writeStringToOutput:(NSString*)aString;
 {
-	[self.outputHandle writeData:[aString dataUsingEncoding:NSUTF8StringEncoding]];
+	[self.outputHandle writeData:[aString dataUsingEncoding:NSUTF8StringEncoding] error:nil]; // the client may have exited
 }
 
 - (void)writeStringToError:(NSString*)aString;
 {
-	[self.errorHandle writeData:[aString dataUsingEncoding:NSUTF8StringEncoding]];
+	[self.errorHandle writeData:[aString dataUsingEncoding:NSUTF8StringEncoding] error:nil];
 }
 
 - (id)readPropertyListFromInput;

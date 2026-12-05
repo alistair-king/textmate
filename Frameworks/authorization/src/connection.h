@@ -12,7 +12,7 @@ struct connection_t
 	connection_t (int socket = -1);
 	connection_t (std::string const& socketPath);
 
-	explicit operator bool () const { return _socket; }
+	explicit operator bool () const { return static_cast<bool>(_socket); } // not via socket_t's operator int: -1 is true
 
 	connection_t& operator<< (bool value);
 	connection_t& operator<< (int value);
@@ -49,7 +49,7 @@ struct connection_t
 	template <typename T>
 	connection_t& operator>> (T& container)
 	{
-		int count = 0;
+		size_t count = 0; // written as container.size()
 		for(*this >> count; count; --count)
 		{
 			typename container_traits<T>::insert_type value;

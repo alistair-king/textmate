@@ -1,6 +1,7 @@
 #import "HOWKScriptMessageHandler.h"
 #import "HOJSBridge.h" // for HOJSBridgeDelegate protocol
 #import "add_to_buffer.h"
+#import "HOLocalContent.h"
 #import <OakFoundation/NSString Additions.h>
 #import <document/OakDocument.h>
 #import <document/OakDocumentController.h>
@@ -38,15 +39,25 @@
 
 - (void)userContentController:(WKUserContentController*)ucc didReceiveScriptMessage:(WKScriptMessage*)message
 {
-	if(![message.name isEqualToString:@"textmate"])
+	if(![message.name isEqualToString:@"textmate"] || _disabled)
 		return;
 
-	NSString* command = message.body[@"command"];
-	NSDictionary* payload = message.body[@"payload"];
+	// The bridge script runs in the main frame only, but any frame can post: ignore web content.
+	if(!message.frameInfo.isMainFrame || !HOIsLocalScheme(message.frameInfo.securityOrigin.protocol))
+		return;
+
+	NSDictionary* body = [message.body isKindOfClass:NSDictionary.class] ? message.body : nil;
+	NSString* command = [body[@"command"] isKindOfClass:NSString.class] ? body[@"command"] : nil;
+	NSDictionary* payload = [body[@"payload"] isKindOfClass:NSDictionary.class] ? body[@"payload"] : nil;
+	if(!command || !payload)
+		return;
+
+	id value = [payload[@"value"] isKindOfClass:NSNumber.class] || [payload[@"value"] isKindOfClass:NSString.class] ? payload[@"value"] : nil; // both have boolValue and doubleValue
+	NSNumber* cmdId = [payload[@"id"] isKindOfClass:NSNumber.class] ? payload[@"id"] : nil;
 
 	if([command isEqualToString:@"log"])
 	{
-		if([payload[@"level"] isEqualToString:@"error"])
+		if([@"error" isEqual:payload[@"level"]])
 		{
 			static os_log_t log = os_log_create("com.macromates.JavaScript", "error");
 			os_log_error(log, "%{public}@:%{public}@: %{public}@", payload[@"filename"], payload[@"lineno"], payload[@"message"]);
@@ -58,7 +69,7 @@
 	}
 	else if([command isEqualToString:@"open"])
 	{
-		NSString* path = payload[@"path"];
+		NSString* path = [payload[@"path"] isKindOfClass:NSString.class] ? payload[@"path"] : nil;
 		id options = payload[@"options"];
 		text::range_t range = text::range_t::undefined;
 		if([options isKindOfClass:[NSString class]])
@@ -69,41 +80,39 @@
 			else
 				range = to_s((NSString*)options);
 		}
-		if(OakDocument* doc = [OakDocumentController.sharedInstance documentWithPath:path])
+		if(OakDocument* doc = path ? [OakDocumentController.sharedInstance documentWithPath:path] : nil)
 			[OakDocumentController.sharedInstance showDocument:doc andSelect:range inProject:nil bringToFront:YES];
 	}
 	else if([command isEqualToString:@"setBusy"])
 	{
-		[_delegate setBusy:[payload[@"value"] boolValue]];
+		[_delegate setBusy:[value boolValue]];
 	}
 	else if([command isEqualToString:@"setProgress"])
 	{
-		[_delegate setProgress:[payload[@"value"] doubleValue]];
+		[_delegate setProgress:[value doubleValue]];
 	}
 	else if([command isEqualToString:@"system"])
 	{
-		NSInteger cmdId = [payload[@"id"] integerValue];
 		NSString* cmdString = payload[@"command"];
+		if(!cmdId || ![cmdString isKindOfClass:NSString.class])
+			return;
 
 		HOWKShellCommand* shellCmd = [[HOWKShellCommand alloc]
 			initWithCommand:cmdString environment:_environment
-			commandId:cmdId webView:_webView];
-		_shellCommands[@(cmdId)] = shellCmd;
+			commandId:cmdId.integerValue webView:_webView];
+		_shellCommands[@(cmdId.integerValue)] = shellCmd;
 	}
-	else if([command isEqualToString:@"shellCancel"])
+	else if([command isEqualToString:@"shellCancel"] && cmdId)
 	{
-		NSNumber* cmdId = payload[@"id"];
 		[_shellCommands[cmdId] cancel];
 		[_shellCommands removeObjectForKey:cmdId];
 	}
-	else if([command isEqualToString:@"shellWrite"])
+	else if([command isEqualToString:@"shellWrite"] && cmdId)
 	{
-		NSNumber* cmdId = payload[@"id"];
 		[_shellCommands[cmdId] writeToInput:payload[@"data"]];
 	}
-	else if([command isEqualToString:@"shellClose"])
+	else if([command isEqualToString:@"shellClose"] && cmdId)
 	{
-		NSNumber* cmdId = payload[@"id"];
 		[_shellCommands[cmdId] closeInput];
 	}
 }
@@ -214,7 +223,7 @@
 
 - (void)writeToInput:(NSString*)data
 {
-	if(process.in != -1)
+	if(process.in != -1 && [data isKindOfClass:NSString.class])
 	{
 		char const* bytes = [data UTF8String];
 		write(process.in, bytes, strlen(bytes));

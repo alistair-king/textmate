@@ -1,4 +1,5 @@
 #import "OakFileURLSchemeHandler.h"
+#import "HOLocalContent.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @implementation OakFileURLSchemeHandler
@@ -6,6 +7,14 @@
 {
 	NSURL* url = urlSchemeTask.request.URL;
 	NSString* filePath = url.path;
+
+	// Local files are for TextMate's own HTML output, not web content shown in it.
+	if(!HORequestIsFromLocalContent(urlSchemeTask.request))
+	{
+		[urlSchemeTask didReceiveResponse:[[NSHTTPURLResponse alloc] initWithURL:url statusCode:403 HTTPVersion:@"HTTP/1.1" headerFields:@{ @"Content-Length": @"0" }]];
+		[urlSchemeTask didFinish];
+		return;
+	}
 
 	// Handle directory -> index.html redirect
 	BOOL isDir = NO;

@@ -61,8 +61,9 @@ static NSString* runCustomFormatter (std::string const& command, NSString* input
 
 	dispatch_group_async(group, bgQueue, ^{
 		NSData* inputData = [inputText dataUsingEncoding:NSUTF8StringEncoding];
-		[stdinPipe.fileHandleForWriting writeData:inputData];
-		[stdinPipe.fileHandleForWriting closeFile];
+		// A formatter may exit without reading all of it: its exit status reports that, not the write.
+		[stdinPipe.fileHandleForWriting writeData:inputData error:nil];
+		[stdinPipe.fileHandleForWriting closeAndReturnError:nil];
 	});
 
 	dispatch_group_async(group, bgQueue, ^{
@@ -118,6 +119,31 @@ static NSString* runCustomFormatter (std::string const& command, NSString* input
 	return output;
 }
 
+// A formatCommand comes from .tm_properties, which a cloned project can ship,
+// and runs through the shell: run one only once the user has agreed to that
+// exact command. The answer is kept per command string.
+static NSString* const kFormatCommandApprovalsKey = @"formatCommandApprovals";
+
+static BOOL UserAllowsFormatCommand (std::string const& command)
+{
+	NSString* key = [NSString stringWithCxxString:command];
+	NSDictionary* approvals = [NSUserDefaults.standardUserDefaults dictionaryForKey:kFormatCommandApprovalsKey];
+	if(NSNumber* answer = approvals[key])
+		return answer.boolValue;
+
+	NSAlert* alert = [[NSAlert alloc] init];
+	alert.messageText     = @"Run this formatter?";
+	alert.informativeText = [NSString stringWithFormat:@"A .tm_properties file sets formatCommand to:\n\n%@\n\nTextMate runs it through the shell to format documents. Only run commands you trust. Your answer is remembered for this command.", key];
+	[alert addButtonWithTitle:@"Run"];
+	[alert addButtonWithTitle:@"Don’t Run"];
+	BOOL const allowed = [alert runModal] == NSAlertFirstButtonReturn;
+
+	NSMutableDictionary* updated = [approvals mutableCopy] ?: [NSMutableDictionary dictionary];
+	updated[key] = @(allowed);
+	[NSUserDefaults.standardUserDefaults setObject:updated forKey:kFormatCommandApprovalsKey];
+	return allowed;
+}
+
 @implementation OakTextView (Formatting)
 
 - (void)performFormatOnSave
@@ -137,6 +163,7 @@ static NSString* runCustomFormatter (std::string const& command, NSString* input
 	bool lspFormatOnSave = settings.get("lspFormatOnSave", false);
 
 	std::string formatCommand = settings.get(kSettingsFormatCommandKey, "");
+	bool const configuredCommand = !formatCommand.empty();
 	if(formatCommand.empty())
 	{
 		NSString* autoCommand = [[FormatterRegistry sharedInstance] formatCommandForPath:doc.path];
@@ -150,7 +177,7 @@ static NSString* runCustomFormatter (std::string const& command, NSString* input
 	if(formatOnSave || lspFormatOnSave)
 	{
 
-		if(!formatCommand.empty())
+		if(!formatCommand.empty() && (!configuredCommand || UserAllowsFormatCommand(formatCommand)))
 		{
 			NSString* inputText = [NSString stringWithCxxString:documentView->substr()];
 			std::map<std::string, std::string> variables = [self variables];
@@ -232,6 +259,11 @@ static NSString* runCustomFormatter (std::string const& command, NSString* input
 
 	settings_t const settings = settings_for_path(filePath, fileType, directory);
 	std::string formatCommand = settings.get(kSettingsFormatCommandKey, "");
+	if(!formatCommand.empty() && !UserAllowsFormatCommand(formatCommand))
+	{
+		[self lspFormatOnly:sender];
+		return;
+	}
 
 	if(formatCommand.empty())
 	{

@@ -45,6 +45,7 @@ static NSString* GetHardwareInfo (int field, BOOL isInteger = NO)
 	NSFileHandle*                       _extractorFileHandle;
 	dispatch_group_t                    _extractorDispatchGroup;
 	NSError*                            _extractorError;
+	BOOL                                _extractorRefusedInput;
 
 	NSDate*                             _sampleStartDate;
 	int64_t                             _sampleCountOfBytesReceived;
@@ -164,7 +165,13 @@ static NSString* GetHardwareInfo (int field, BOOL isInteger = NO)
 	NSFileHandle* fileHandle = self.extractorFileHandle;
 	if(fileHandle && !_progress.isCancelled)
 	{
-		[fileHandle writeData:data];
+		if(![fileHandle writeData:data error:nil])
+		{
+			// tar exited (e.g. the archive is invalid); its exit status explains why.
+			_extractorRefusedInput = YES;
+			[dataTask cancel];
+			return;
+		}
 		[_data appendData:data];
 
 		if(dataTask.countOfBytesExpectedToReceive != NSURLSessionTransferSizeUnknown)
@@ -208,12 +215,12 @@ static NSString* GetHardwareInfo (int field, BOOL isInteger = NO)
 	[_extractorFileHandle closeFile];
 	_progress.totalUnitCount = dataTask.countOfBytesReceived;
 
-	if(NSError* error = _extractorError ?: (_extractorTask ? downloadError : [NSError errorWithDomain:@"OakDownloadManager" code:0 userInfo:@{ NSLocalizedDescriptionKey: @"Unable to launch tar." }]))
+	if(NSError* error = _extractorError ?: (_extractorTask ? (_extractorRefusedInput ? nil : downloadError) : [NSError errorWithDomain:@"OakDownloadManager" code:0 userInfo:@{ NSLocalizedDescriptionKey: @"Unable to launch tar." }]))
 	{
 		os_log_error(OS_LOG_DEFAULT, "Failed to download %{public}@: %{public}@", dataTask.originalRequest.URL, error.localizedDescription);
 		_completionHandler(nil, error);
 	}
-	else if(![OakDownloadManager.sharedInstance data:_data hasValidBase64EncodedSignature:_signature usingPublicKeyString:_publicKeys[_signee]])
+	else if(!_extractorRefusedInput && ![OakDownloadManager.sharedInstance data:_data hasValidBase64EncodedSignature:_signature usingPublicKeyString:_publicKeys[_signee]])
 	{
 		os_log_error(OS_LOG_DEFAULT, "Unable to verify signature");
 		_completionHandler(nil, [NSError errorWithDomain:@"OakDownloadManager" code:0 userInfo:@{ NSLocalizedDescriptionKey: @"Unable to verify signature." }]);
