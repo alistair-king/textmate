@@ -107,7 +107,11 @@
 	if(source == destination)
 		[self.controller moveSessionFrom:index to:destinationIndex];
 	else
+	{
 		[sourceController.controller transferSessionWithIdentifier:identifier to:self.controller at:destinationIndex];
+		if(sourceController.controller.sessionIdentifiers.count == 0 && sourceController.lastTabDraggedAwayHandler)
+			sourceController.lastTabDraggedAwayHandler();
+	}
 	return YES;
 }
 

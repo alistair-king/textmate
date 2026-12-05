@@ -1,4 +1,5 @@
 #include "runner.h"
+#include <atomic>
 #import <OakAppKit/NSAlert Additions.h>
 #include <OakSystem/process.h>
 #include <OakFoundation/NSString Additions.h>
@@ -80,13 +81,22 @@ static std::tuple<pid_t, int, int> my_fork (char const* cmd, int inputRead, std:
 	return { pid, outputRead, errorRead };
 }
 
-static void exhaust_fd_in_queue (dispatch_group_t group, int fd, CFRunLoopRef runLoop, void(^handler)(char const* bytes, size_t len))
+// What the pipe readers are doing, for the wait after the command exits.
+struct pipe_progress_t
+{
+	std::atomic<uint64_t> chunks{0};  // chunks read so far
+	std::atomic<int> handingOver{0};  // readers waiting for the run loop to take a chunk
+};
+
+static void exhaust_fd_in_queue (dispatch_group_t group, int fd, CFRunLoopRef runLoop, std::shared_ptr<pipe_progress_t> progress, void(^handler)(char const* bytes, size_t len))
 {
 	dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
 		char buf[8192];
 		ssize_t len = 0;
 		while((len = read(fd, buf, sizeof(buf))) > 0)
 		{
+			++progress->chunks;
+			++progress->handingOver;
 			dispatch_semaphore_t sem = dispatch_semaphore_create(0);
 			char const* bytes = buf;
 			CFRunLoopPerformBlock(runLoop, kCFRunLoopCommonModes, ^{
@@ -95,6 +105,7 @@ static void exhaust_fd_in_queue (dispatch_group_t group, int fd, CFRunLoopRef ru
 			});
 			CFRunLoopWakeUp(runLoop);
 			dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+			--progress->handingOver;
 		}
 		if(len == -1)
 			perror("runner_t: read");
@@ -110,8 +121,9 @@ static pid_t run_command (dispatch_group_t rootGroup, std::string const& cmd, in
 
 	// Pipe readers in their own group so we can timeout independently of process exit
 	dispatch_group_t pipeGroup = dispatch_group_create();
-	exhaust_fd_in_queue(pipeGroup, outputFd, runLoop, stdoutHandler);
-	exhaust_fd_in_queue(pipeGroup, errorFd, runLoop, stderrHandler);
+	auto progress = std::make_shared<pipe_progress_t>();
+	exhaust_fd_in_queue(pipeGroup, outputFd, runLoop, progress, stdoutHandler);
+	exhaust_fd_in_queue(pipeGroup, errorFd, runLoop, progress, stderrHandler);
 
 	__block int status = 0;
 
@@ -122,10 +134,22 @@ static pid_t run_command (dispatch_group_t rootGroup, std::string const& cmd, in
 
 		// After process exits, give pipes a grace period to drain remaining output.
 		// Grandchild processes (e.g. mate) can inherit pipe FDs and hold them open
-		// indefinitely, which would block the completion handler forever.
-		long rc = dispatch_group_wait(pipeGroup, dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC));
-		if(rc != 0)
-			os_log(OS_LOG_DEFAULT, "Command pipes still open 500ms after process exit (likely inherited by child process), proceeding with available output");
+		// indefinitely, which would block the completion handler forever. Waiting
+		// ends only once the readers have read nothing for the whole grace period:
+		// while the run loop is busy they are still handing over output, which the
+		// completion, queued ahead of it, would otherwise cut off.
+		uint64_t seen = progress->chunks;
+		while(dispatch_group_wait(pipeGroup, dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC)) != 0)
+		{
+			uint64_t const chunks = progress->chunks;
+			bool const idle = progress->handingOver == 0 && chunks == seen;
+			seen = chunks;
+			if(idle)
+			{
+				os_log(OS_LOG_DEFAULT, "Command pipes still open 500ms after process exit (likely inherited by child process), proceeding with available output");
+				break;
+			}
+		}
 
 		CFRunLoopPerformBlock(runLoop, kCFRunLoopCommonModes, ^{
 			completionHandler(status);
