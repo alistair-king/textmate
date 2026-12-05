@@ -185,6 +185,16 @@ static NSDictionary* ParseVerdict (NSString* line)
 	return verdict;
 }
 
+// As LSPManager does on restart or quit: shut the client down and let go of it
+// at once. The shutdown sequence must still reach the server.
+- (void)shutdownAndRelease
+{
+	_finished = YES;
+	_client.delegate = nil;
+	[_client shutdown];
+	_client = nil;
+}
+
 - (void)finish
 {
 	if(_finished)
@@ -453,6 +463,50 @@ static TestOutcome RunF8Close (NSString* fixture)
 	return outcome;
 }
 
+// The server answers initialize after 7 s, longer than the client's former five
+// one-second didOpen retries, and the document is edited meanwhile: didOpen must
+// come after initialization with the current text, and no didChange before it.
+static TestOutcome RunL1SlowInit (NSString* fixture)
+{
+	TestOutcome outcome;
+	LSPTestHarness* harness = [[LSPTestHarness alloc] initWithFixture:fixture scenario:@"l1_slow_init"];
+	if(![harness createDocument])
+	{
+		outcome.detail = ToStd(harness.failureReason);
+		[harness finish];
+		return outcome;
+	}
+	[harness.client openDocument:harness.document languageId:@"typescript"];
+	[harness changeDocumentContent:@"const late: number = 2;\n" version:2];
+
+	NSDictionary* verdict = [harness waitForVerdict:15.0];
+	outcome.passed = [verdict[@"status"] isEqual:@"PASS"];
+	outcome.detail = verdict ? ToStd(verdict[@"detail"]) : "no server verdict within timeout";
+	[harness finish];
+	return outcome;
+}
+
+// Shut down and released at once: the server must get shutdown, then exit,
+// not SIGTERM from the client's dealloc.
+static TestOutcome RunL2Shutdown (NSString* fixture)
+{
+	TestOutcome outcome;
+	LSPTestHarness* harness = [[LSPTestHarness alloc] initWithFixture:fixture scenario:@"l2_shutdown"];
+	if(![harness start])
+	{
+		outcome.detail = ToStd(harness.failureReason);
+		[harness finish];
+		return outcome;
+	}
+	[harness shutdownAndRelease];
+
+	NSDictionary* verdict = [harness waitForVerdict:10.0];
+	outcome.passed = [verdict[@"status"] isEqual:@"PASS"];
+	outcome.detail = verdict ? ToStd(verdict[@"detail"]) : "no server verdict within timeout";
+	[[NSFileManager defaultManager] removeItemAtPath:harness.directory error:NULL];
+	return outcome;
+}
+
 // MARK: - main
 
 int main ()
@@ -477,6 +531,8 @@ int main ()
 			{ "f6_coalesce",    RunF6Coalesce    },
 			{ "f7_no_provider", RunF7NoProvider  },
 			{ "f8_close",       RunF8Close       },
+			{ "l1_slow_init",   RunL1SlowInit    },
+			{ "l2_shutdown",    RunL2Shutdown    },
 		};
 
 		for(auto const& test : cases)
