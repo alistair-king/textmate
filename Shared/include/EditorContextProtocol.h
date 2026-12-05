@@ -70,7 +70,8 @@ struct write_result_t { bool sent; size_t length; write_error error; };
 // The peer only ever sees a closed socket, so failures are reported in enough
 // detail for the server to record why a client got nothing.
 inline write_result_t write_json_result(int fd, id object, double deadline = now() + request_timeout) {
-    NSData* encoded = [NSJSONSerialization dataWithJSONObject:object options:NSJSONWritingWithoutEscapingSlashes error:nil];
+    // dataWithJSONObject: raises (it does not return nil) for an invalid object.
+    NSData* encoded = [NSJSONSerialization isValidJSONObject:object] ? [NSJSONSerialization dataWithJSONObject:object options:NSJSONWritingWithoutEscapingSlashes error:nil] : nil;
     if(!encoded) return { false, 0, write_error::unencodable };
     size_t length = encoded.length + 1;
     if(encoded.length >= message_limit) return { false, length, write_error::too_large };

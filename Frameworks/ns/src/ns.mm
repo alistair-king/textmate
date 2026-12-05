@@ -16,9 +16,11 @@ std::string to_s (NSString* aString)
 
 	CFRange range = CFRangeMake(0, CFStringGetLength((CFStringRef)aString));
 	CFIndex byteCount;
-	CFStringGetBytes((CFStringRef)aString, range, kCFStringEncodingUTF8, 0, false, NULL, 0, &byteCount);
+	// A loss byte: without one, conversion stops at an unpaired surrogate (pasted from
+	// web or JavaScript sources) and silently drops everything after it.
+	CFStringGetBytes((CFStringRef)aString, range, kCFStringEncodingUTF8, '?', false, NULL, 0, &byteCount);
 	std::string res(byteCount, '\0');
-	CFStringGetBytes((CFStringRef)aString, range, kCFStringEncodingUTF8, 0, false, (UInt8*)&res[0], byteCount, NULL);
+	CFStringGetBytes((CFStringRef)aString, range, kCFStringEncodingUTF8, '?', false, (UInt8*)&res[0], byteCount, NULL);
 	return res;
 }
 
