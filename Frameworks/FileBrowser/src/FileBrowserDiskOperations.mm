@@ -4,7 +4,23 @@
 #import <OakAppKit/OakSound.h>
 #import <OakAppKit/NSAlert Additions.h>
 #import <io/path.h>
+#include <sys/stat.h>
 #import <ns/ns.h>
+
+// Replacing the source itself, or a folder that contains it, would delete
+// the item being moved, copied, or linked (e.g. linking a file into its own
+// folder, or moving a/b/b onto a). The destination is not followed if it is a
+// link: replacing a link removes only the link.
+static BOOL ReplacingDestroysSource (NSURL* srcURL, NSURL* destURL)
+{
+	struct stat srcInfo, destInfo;
+	if(lstat(srcURL.fileSystemRepresentation, &srcInfo) == 0 && lstat(destURL.fileSystemRepresentation, &destInfo) == 0 && srcInfo.st_dev == destInfo.st_dev && srcInfo.st_ino == destInfo.st_ino)
+		return YES;
+
+	std::string const src  = path::resolve(srcURL.fileSystemRepresentation);
+	std::string const dest = path::join(path::resolve(destURL.URLByDeletingLastPathComponent.fileSystemRepresentation), destURL.lastPathComponent.fileSystemRepresentation);
+	return path::is_child(src, dest);
+}
 
 @implementation FileBrowserViewController (DiskOperations)
 - (NSArray<NSURL*>*)performOperation:(FBOperation)op withURLs:(NSDictionary<NSURL*, NSURL*>*)urls unique:(BOOL)makeUnique select:(BOOL)selectDestinationURLs
@@ -159,8 +175,26 @@
 {
 	if(force && (op & (FBOperationLink|FBOperationCopy|FBOperationMove)) && [NSFileManager.defaultManager fileExistsAtPath:(*destURL).path])
 	{
-		if(![NSFileManager.defaultManager removeItemAtURL:*destURL error:error])
+		if(ReplacingDestroysSource(srcURL, *destURL))
+		{
+			*error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteInvalidFileNameError userInfo:@{
+				NSLocalizedDescriptionKey: [NSString stringWithFormat:@"“%@” cannot replace itself or a folder that contains it.", [NSFileManager.defaultManager displayNameAtPath:srcURL.path]],
+			}];
 			return NO;
+		}
+
+		// To the Trash, so a mistaken Replace can be recovered; deleted where there is none (e.g. some network volumes).
+		NSError* trashError;
+		if(![NSFileManager.defaultManager trashItemAtURL:*destURL resultingItemURL:nil error:&trashError])
+		{
+			if(!([trashError.domain isEqualToString:NSCocoaErrorDomain] && trashError.code == NSFeatureUnsupportedError))
+			{
+				*error = trashError;
+				return NO;
+			}
+			if(![NSFileManager.defaultManager removeItemAtURL:*destURL error:error])
+				return NO;
+		}
 	}
 
 	switch(op)
