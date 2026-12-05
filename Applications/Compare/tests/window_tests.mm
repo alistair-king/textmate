@@ -674,6 +674,26 @@ static void TestTransfers (compare_fixture_t const& fixture)
 	CHECK(WaitUntil(^{ return (BOOL)!diff.loading; }));
 	CHECK(diff.changeCount == 1 && diff.edited);
 
+	// Redo replays whole-file contents only over the file as it was copied to: once
+	// the file has changed on disk and been reloaded, it must not bring back the old text.
+	[undo undo];
+	CHECK(WaitUntil(^{ return (BOOL)!diff.loading; }));
+	NSString* multiRightPath = [fixture.right stringByAppendingPathComponent:@"multi.txt"];
+	NSString* changedElsewhere = [multiRight stringByAppendingString:@"added elsewhere\n"];
+	[changedElsewhere writeToFile:multiRightPath atomically:NO encoding:NSUTF8StringEncoding error:nil];
+	[controller refresh:nil];
+	CHECK(WaitUntil(^{ return (BOOL)(!diff.loading && [diff.rightTextView.string isEqualToString:changedElsewhere]); }));
+	CHECK(!diff.edited);
+	CHECK(![undo.redoActionName hasPrefix:@"Copy Change"]); // the reload dropped it
+	CHECK(!diff.edited && [diff.rightTextView.string isEqualToString:changedElsewhere]);
+	// Back to the copied state the rest of this test expects.
+	[multiRight writeToFile:multiRightPath atomically:NO encoding:NSUTF8StringEncoding error:nil];
+	[controller refresh:nil];
+	CHECK(WaitUntil(^{ return (BOOL)(!diff.loading && [diff.rightTextView.string isEqualToString:multiRight]); }));
+	[controller copyToRight:nil];
+	CHECK(WaitUntil(^{ return (BOOL)!diff.loading; }));
+	CHECK(diff.changeCount == 1 && diff.edited);
+
 	// The arrows between the sides: line 16, right to left.
 	diff.changeHandler(diff, 0, NO);
 	CHECK(WaitUntil(^{ return (BOOL)!diff.loading; }));
