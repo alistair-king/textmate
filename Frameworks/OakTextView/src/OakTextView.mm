@@ -546,7 +546,6 @@ NSNotificationName const OakTextViewThemeDidChangeNotification = @"OakTextViewTh
 		[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(documentDidSave:) name:OakDocumentDidSaveNotification object:_document];
 		[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(documentWillReload:) name:OakDocumentWillReloadNotification object:_document];
 		[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(documentDidReload:) name:OakDocumentDidReloadNotification object:_document];
-		[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(handleApplyEditRequest:) name:@"LSPApplyEditRequest" object:nil];
 
 		[self resetBlinkCaretTimer];
 		[self setNeedsDisplay:YES];
@@ -4034,13 +4033,13 @@ static char const* kOakMenuItemTitle = "OakMenuItemTitle";
 			[self clearDefinitionHighlight];
 
 			size_t clickIndex = index.index;
-			text::pos_t pos = documentView->convert(clickIndex);
+			lsp_position_t pos = lspPosition(*documentView, clickIndex);
 
 			OakDocument* doc = self.document;
 			[[LSPManager sharedManager] flushPendingChangesForDocument:doc];
 			[[LSPManager sharedManager] requestDefinitionForDocument:doc
 				line:pos.line
-				character:pos.column
+				character:pos.character
 				completion:^(NSArray<NSDictionary*>* locations) {
 					if(locations.count == 0)
 					{
@@ -4060,7 +4059,7 @@ static char const* kOakMenuItemTitle = "OakMenuItemTitle";
 						return;
 
 					OakDocument* targetDoc = [OakDocumentController.sharedInstance documentWithPath:filePath];
-					text::range_t selection(text::pos_t(line, character));
+					text::range_t selection(lspPositionInFile(filePath, line, character));
 					[OakDocumentController.sharedInstance showDocument:targetDoc andSelect:selection inProject:nil bringToFront:YES];
 				}];
 			return;

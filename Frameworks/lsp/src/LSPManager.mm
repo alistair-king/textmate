@@ -1,5 +1,6 @@
 #import "LSPManager.h"
 #import "LSPClient.h"
+#import "LSPWorkspaceEdit.h"
 #import <settings/settings.h>
 #import <text/types.h>
 #import <io/path.h>
@@ -889,13 +890,12 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 
 - (void)lspClient:(LSPClient*)client didReceiveApplyEditRequest:(NSDictionary*)workspaceEdit requestId:(id)requestId
 {
+	// Applied here, once, whichever views show the files, and always answered.
 	dispatch_async(dispatch_get_main_queue(), ^{
-		NSDictionary* userInfo = @{
-			@"workspaceEdit": workspaceEdit,
-			@"requestId": requestId ?: [NSNull null],
-			@"client": client
-		};
-		[NSNotificationCenter.defaultCenter postNotificationName:@"LSPApplyEditRequest" object:self userInfo:userInfo];
+		NSString* failureReason;
+		BOOL const applied = LSPApplyWorkspaceEdit(workspaceEdit, &failureReason);
+		if(requestId)
+			[client respondToApplyEdit:requestId applied:applied failureReason:failureReason];
 	});
 }
 

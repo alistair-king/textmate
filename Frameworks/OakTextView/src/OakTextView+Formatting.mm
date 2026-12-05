@@ -337,13 +337,13 @@ static BOOL UserAllowsFormatCommand (std::string const& command)
 		[lsp flushPendingChangesForDocument:doc];
 
 		ng::range_t sel = capturedRanges.last();
-		text::pos_t startPos = documentView->convert(sel.min().index);
-		text::pos_t endPos   = documentView->convert(sel.max().index);
+		lsp_position_t startPos = lspPosition(*documentView, sel.min().index);
+		lsp_position_t endPos   = lspPosition(*documentView, sel.max().index);
 
 		__weak OakTextView* weakSelf = self;
 		[lsp requestRangeFormattingForDocument:doc
-			startLine:startPos.line startCharacter:startPos.column
-			endLine:endPos.line endCharacter:endPos.column
+			startLine:startPos.line startCharacter:startPos.character
+			endLine:endPos.line endCharacter:endPos.character
 			tabSize:tabSize insertSpaces:insertSpaces
 			completion:^(NSArray<NSDictionary*>* edits) {
 				OakTextView* strongSelf = weakSelf;

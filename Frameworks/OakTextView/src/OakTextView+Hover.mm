@@ -32,7 +32,7 @@
 	if(!doc)
 		return;
 
-	text::pos_t pos = documentView->convert(index.index);
+	lsp_position_t pos = lspPosition(*documentView, index.index);
 
 	ng::range_t wordRange = ng::extend(*documentView, index, kSelectionExtendToWord).last();
 	std::string word = documentView->substr(wordRange.min().index, wordRange.max().index);
@@ -71,7 +71,7 @@
 	size_t const requestRevision = documentView->revision();
 	_lspHoverRequestId = [[LSPManager sharedManager] requestHoverForDocument:doc
 		line:pos.line
-		character:pos.column
+		character:pos.character
 		completion:^(NSDictionary* hover) {
 			OakTextView* strongSelf = weakSelf;
 			if(!strongSelf || !strongSelf->documentView || !hover)

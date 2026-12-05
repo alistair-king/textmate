@@ -3,35 +3,9 @@
 #import "OakDocumentView.h"
 #import <lsp/LSPManager.h>
 #import <lsp/LSPClient.h>
+#import <lsp/LSPWorkspaceEdit.h>
 #import <Preferences/Keys.h>
 #import <os/log.h>
-
-static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit (NSDictionary* workspaceEdit)
-{
-	NSMutableDictionary<NSString*, NSMutableArray<NSDictionary*>*>* editsByUri = [NSMutableDictionary new];
-
-	NSArray* documentChanges = workspaceEdit[@"documentChanges"];
-	if(documentChanges)
-	{
-		for(NSDictionary* docChange in documentChanges)
-		{
-			NSString* uri = docChange[@"textDocument"][@"uri"];
-			NSArray* edits = docChange[@"edits"];
-			if(uri && edits)
-				editsByUri[uri] = [edits mutableCopy];
-		}
-		return editsByUri;
-	}
-
-	NSDictionary* changes = workspaceEdit[@"changes"];
-	if(changes)
-	{
-		for(NSString* uri in changes)
-			editsByUri[uri] = [changes[uri] mutableCopy];
-	}
-
-	return editsByUri;
-}
 
 @implementation OakTextView (LSP)
 
@@ -115,7 +89,7 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 		return;
 
 	size_t caret = documentView->ranges().last().last.index;
-	text::pos_t pos = documentView->convert(caret);
+	lsp_position_t pos = lspPosition(*documentView, caret);
 
 	OakDocument* doc = self.document;
 	if(!doc)
@@ -126,7 +100,7 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 	__weak OakTextView* weakSelf = self;
 	[[LSPManager sharedManager] requestDefinitionForDocument:doc
 		line:pos.line
-		character:pos.column
+		character:pos.character
 		completion:^(NSArray<NSDictionary*>* locations) {
 			OakTextView* strongSelf = weakSelf;
 			if(!strongSelf)
@@ -151,7 +125,7 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 				return;
 
 			OakDocument* targetDoc = [OakDocumentController.sharedInstance documentWithPath:filePath];
-			text::range_t selection(text::pos_t(line, character));
+			text::range_t selection(lspPositionInFile(filePath, line, character));
 			[OakDocumentController.sharedInstance showDocument:targetDoc andSelect:selection inProject:nil bringToFront:YES];
 		}];
 }
@@ -165,7 +139,7 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 		return;
 
 	size_t caret = documentView->ranges().last().last.index;
-	text::pos_t pos = documentView->convert(caret);
+	lsp_position_t pos = lspPosition(*documentView, caret);
 
 	OakDocument* doc = self.document;
 	if(!doc)
@@ -187,7 +161,7 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 	__weak OakTextView* weakSelf = self;
 	[[LSPManager sharedManager] requestReferencesForDocument:doc
 		line:pos.line
-		character:pos.column
+		character:pos.character
 		completion:^(NSArray<NSDictionary*>* locations) {
 			OakTextView* strongSelf = weakSelf;
 			if(!strongSelf)
@@ -212,7 +186,7 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 					return;
 
 				OakDocument* targetDoc = [OakDocumentController.sharedInstance documentWithPath:filePath];
-				text::range_t selection(text::pos_t(line, character));
+				text::range_t selection(lspPositionInFile(filePath, line, character));
 				[OakDocumentController.sharedInstance showDocument:targetDoc andSelect:selection inProject:nil bringToFront:YES];
 				return;
 			}
@@ -254,7 +228,7 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 					initWithFilePath:filePath
 					     displayPath:displayPath
 					            line:line
-					          column:character
+					          column:line < lines.count ? lspByteColumn(lines[line], character) : 0
 					         content:lineContent];
 				[items addObject:item];
 			}
@@ -301,7 +275,7 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 	}
 
 	size_t caret = documentView->ranges().last().last.index;
-	text::pos_t pos = documentView->convert(caret);
+	lsp_position_t pos = lspPosition(*documentView, caret);
 
 	std::string const buf = documentView->substr();
 	size_t wordStart = caret, wordEnd = caret;
@@ -318,13 +292,14 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 	}
 
 	_renameCaret = caret;
-	_renamePos = pos;
+	_renameLine      = pos.line;
+	_renameCharacter = pos.character;
 
 	[lsp flushPendingChangesForDocument:doc];
 
 	__weak OakTextView* weakSelf = self;
 
-	[lsp requestPrepareRenameForDocument:doc line:pos.line character:pos.column completion:^(NSDictionary* result) {
+	[lsp requestPrepareRenameForDocument:doc line:pos.line character:pos.character completion:^(NSDictionary* result) {
 		OakTextView* strongSelf = weakSelf;
 		if(!strongSelf || !strongSelf->documentView)
 			return;
@@ -404,7 +379,7 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 
 	__weak OakTextView* weakSelf = self;
 
-	[[LSPManager sharedManager] requestRenameForDocument:doc line:_renamePos.line character:_renamePos.column newName:newName completion:^(NSDictionary* workspaceEdit) {
+	[[LSPManager sharedManager] requestRenameForDocument:doc line:_renameLine character:_renameCharacter newName:newName completion:^(NSDictionary* workspaceEdit) {
 		OakTextView* strongSelf = weakSelf;
 		if(!strongSelf || !strongSelf->documentView)
 			return;
@@ -430,7 +405,7 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 
 - (void)showRenamePreviewWithEdit:(NSDictionary*)workspaceEdit
 {
-	NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsByUri = editsFromWorkspaceEdit(workspaceEdit);
+	NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsByUri = LSPEditsByURI(workspaceEdit);
 	if(editsByUri.count == 0)
 	{
 		NSBeep();
@@ -540,162 +515,17 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 
 - (void)applyWorkspaceEdit:(NSDictionary*)workspaceEdit
 {
-	NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsByUri = editsFromWorkspaceEdit(workspaceEdit);
+	NSString* failureReason;
+	if(!LSPApplyWorkspaceEdit(workspaceEdit, &failureReason))
+		[self showToolTip:failureReason];
 
-	for(NSString* uri in editsByUri)
-	{
-		NSURL* url = [NSURL URLWithString:uri];
-		NSString* filePath = url.path;
-		if(!filePath)
-			continue;
-
-		NSArray<NSDictionary*>* edits = editsByUri[uri];
-		if(edits.count == 0)
-			continue;
-
-		if(![[NSFileManager defaultManager] isWritableFileAtPath:filePath])
-			continue;
-
-		OakDocument* currentDoc = self.document;
-		BOOL isCurrentDocument = currentDoc.path && [currentDoc.path isEqualToString:filePath];
-
-		if(isCurrentDocument && documentView)
-		{
-			AUTO_REFRESH;
-			documentView->perform_replacements(replacementsFromTextEdits(*documentView, edits));
-
-			OakDocumentView* docView = (OakDocumentView*)[self enclosingScrollView].superview;
-			if([docView respondsToSelector:@selector(invalidateCodeActionProbe)])
-				[docView invalidateCodeActionProbe];
-		}
-		else
-		{
-			NSString* content = [NSString stringWithContentsOfFile:filePath encoding:NSUTF8StringEncoding error:nil];
-			if(!content)
-				continue;
-
-			NSArray* sorted = [edits sortedArrayUsingComparator:^NSComparisonResult(NSDictionary* a, NSDictionary* b) {
-				NSDictionary* aStart = a[@"range"][@"start"];
-				NSDictionary* bStart = b[@"range"][@"start"];
-				NSInteger aLine = [aStart[@"line"] integerValue];
-				NSInteger bLine = [bStart[@"line"] integerValue];
-				if(aLine != bLine)
-					return bLine < aLine ? NSOrderedAscending : NSOrderedDescending;
-				NSInteger aChar = [aStart[@"character"] integerValue];
-				NSInteger bChar = [bStart[@"character"] integerValue];
-				return bChar < aChar ? NSOrderedAscending : NSOrderedDescending;
-			}];
-
-			NSArray<NSString*>* lines = [content componentsSeparatedByString:@"\n"];
-			NSMutableArray<NSString*>* mutableLines = [lines mutableCopy];
-
-			for(NSDictionary* edit in sorted)
-			{
-				NSDictionary* range = edit[@"range"];
-				NSDictionary* start = range[@"start"];
-				NSDictionary* end = range[@"end"];
-				NSString* newText = edit[@"newText"];
-				if(!start || !end || !newText)
-					continue;
-
-				NSUInteger startLine = [start[@"line"] unsignedIntegerValue];
-				NSUInteger startChar = [start[@"character"] unsignedIntegerValue];
-				NSUInteger endLine = [end[@"line"] unsignedIntegerValue];
-				NSUInteger endChar = [end[@"character"] unsignedIntegerValue];
-
-				if(startLine >= mutableLines.count)
-					continue;
-
-				if(endLine >= mutableLines.count)
-				{
-					endLine = mutableLines.count - 1;
-					endChar = mutableLines[endLine].length;
-				}
-
-				NSString* prefix = [mutableLines[startLine] substringToIndex:MIN(startChar, mutableLines[startLine].length)];
-				NSString* suffix = [mutableLines[endLine] substringFromIndex:MIN(endChar, mutableLines[endLine].length)];
-				NSString* replacement = [NSString stringWithFormat:@"%@%@%@", prefix, newText, suffix];
-
-				NSRange lineRange = NSMakeRange(startLine, endLine - startLine + 1);
-				NSArray* replacementLines = [replacement componentsSeparatedByString:@"\n"];
-				[mutableLines replaceObjectsInRange:lineRange withObjectsFromArray:replacementLines];
-			}
-
-			NSString* result = [mutableLines componentsJoinedByString:@"\n"];
-
-			// R3: Error handling for file writes
-			NSError* writeError = nil;
-			NSURL* fileURL = [NSURL fileURLWithPath:filePath];
-			if(![result writeToURL:fileURL atomically:YES encoding:NSUTF8StringEncoding error:&writeError])
-			{
-				os_log_error(OS_LOG_DEFAULT, "[LSP] Failed to write %{public}@: %{public}@", filePath, writeError.localizedDescription);
-				[[NSNotificationCenter defaultCenter] postNotificationName:@"OakShowNotificationNotification"
-					object:self userInfo:@{@"message": [NSString stringWithFormat:@"Write failed: %@", fileURL.lastPathComponent]}];
-				continue;
-			}
-		}
-	}
+	OakDocumentView* docView = (OakDocumentView*)[self enclosingScrollView].superview;
+	if([docView respondsToSelector:@selector(invalidateCodeActionProbe)])
+		[docView invalidateCodeActionProbe];
 }
 
 // = LSP Code Actions =
 // ====================
-
-- (void)handleApplyEditRequest:(NSNotification*)notification
-{
-	id requestId = notification.userInfo[@"requestId"];
-	LSPClient* client = notification.userInfo[@"client"];
-
-	if(!client || !requestId || requestId == [NSNull null])
-		return;
-
-	// S3: Instance-scoped dedup instead of static local
-	if(_lastHandledWorkspaceEditRequestId && [requestId isEqual:_lastHandledWorkspaceEditRequestId])
-		return;
-
-	// S2: Completion handler replaces boolean flag
-	if(_codeActionEditCompletion)
-	{
-		_codeActionEditCompletion();
-		_codeActionEditCompletion = nil;
-		_lastHandledWorkspaceEditRequestId = requestId;
-		[client respondToApplyEdit:requestId applied:YES failureReason:nil];
-		return;
-	}
-
-	NSDictionary* workspaceEdit = notification.userInfo[@"workspaceEdit"];
-	if(workspaceEdit && documentView)
-	{
-		NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsByUri = editsFromWorkspaceEdit(workspaceEdit);
-		OakDocument* currentDoc = self.document;
-		BOOL ownsEditedDocument = NO;
-		for(NSString* uri in editsByUri)
-		{
-			NSString* filePath = [NSURL URLWithString:uri].path;
-			if(currentDoc.path && [currentDoc.path isEqualToString:filePath])
-			{
-				ownsEditedDocument = YES;
-				break;
-			}
-		}
-
-		if(!ownsEditedDocument)
-		{
-			if(self.window != [NSApp keyWindow] || self != [self.window firstResponder])
-				return;
-		}
-	}
-
-	_lastHandledWorkspaceEditRequestId = requestId;
-
-	BOOL applied = NO;
-	if(workspaceEdit)
-	{
-		[self applyWorkspaceEdit:workspaceEdit];
-		applied = YES;
-	}
-
-	[client respondToApplyEdit:requestId applied:applied failureReason:applied ? nil : @"No workspace edit provided"];
-}
 
 - (BOOL)canRequestCodeActions
 {
@@ -719,15 +549,15 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 	LSPManager* lsp = [LSPManager sharedManager];
 
 	ng::range_t sel = documentView->ranges().last();
-	text::pos_t startPos = documentView->convert(sel.min().index);
-	text::pos_t endPos   = documentView->convert(sel.max().index);
+	lsp_position_t startPos = lspPosition(*documentView, sel.min().index);
+	lsp_position_t endPos   = lspPosition(*documentView, sel.max().index);
 
 	[lsp flushPendingChangesForDocument:doc];
 
 	__weak OakTextView* weakSelf = self;
 	[lsp requestCodeActionsForDocument:doc
-		line:startPos.line character:startPos.column
-		endLine:endPos.line endCharacter:endPos.column
+		line:startPos.line character:startPos.character
+		endLine:endPos.line endCharacter:endPos.character
 		completion:^(NSArray<NSDictionary*>* actions) {
 			dispatch_async(dispatch_get_main_queue(), ^{
 				OakTextView* strongSelf = weakSelf;
@@ -843,8 +673,6 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 
 	if(action[@"edit"])
 	{
-		// S2: Set completion handler instead of boolean flag
-		_codeActionEditCompletion = ^{ };
 		[self applyWorkspaceEdit:action[@"edit"]];
 		if(action[@"command"] && [action[@"command"] isKindOfClass:[NSDictionary class]])
 		{
@@ -866,8 +694,6 @@ static NSDictionary<NSString*, NSArray<NSDictionary*>*>* editsFromWorkspaceEdit 
 				return;
 				if(resolved[@"edit"])
 				{
-					// S2: Set completion handler instead of boolean flag
-					strongSelf->_codeActionEditCompletion = ^{ };
 					[strongSelf applyWorkspaceEdit:resolved[@"edit"]];
 				}
 				if(resolved[@"command"] && [resolved[@"command"] isKindOfClass:[NSDictionary class]])

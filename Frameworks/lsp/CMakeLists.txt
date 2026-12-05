@@ -5,6 +5,7 @@ textmate_framework(lsp)
 target_link_libraries(lsp PUBLIC
   document settings text ns io "-framework Cocoa")
 target_include_directories(lsp PRIVATE "${CMAKE_SOURCE_DIR}/vendor")
+textmate_add_tests(lsp) # tests/t_*: pure helpers; LSPClient is covered by lsp_integration
 
 # Headless integration test. Not a textmate_add_tests target: the generic runner
 # executes test_* on a background queue, but LSPClient requires the main thread.
