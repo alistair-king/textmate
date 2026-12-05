@@ -144,7 +144,7 @@ static NSString* OakMenuItemIdentifier (NSMenuItem* menuItem)
 		{
 			NSUInteger i = [identifiers indexOfObject:(_uuid ?: NSStringFromSelector(_action) ?: OakMenuItemIdentifier(_menuItem))];
 			if(i != NSNotFound)
-				rank = 2 + (identifiers.count - i) / identifiers.count;
+				rank = 2 + (double)(identifiers.count - i) / identifiers.count; // not integer division: only the first learned item ranked higher
 		}
 
 		if(NSString* value = _value)
@@ -993,7 +993,8 @@ static std::vector<bundles::item_ptr> relevant_items_in_scope (scope::context_t 
 - (BOOL)canAccept
 {
 	ActionItem* item = self.tableView.selectedRow != -1 ? self.items[self.tableView.selectedRow] : nil;
-	return item.menuItem || item.action || item.uuid && bundles::lookup(to_s(item.uuid))->kind() != bundles::kItemTypeSettings;
+	bundles::item_ptr bundleItem = item.uuid ? bundles::lookup(to_s(item.uuid)) : bundles::item_ptr(); // gone if bundles changed meanwhile
+	return item.menuItem || item.action || bundleItem && bundleItem->kind() != bundles::kItemTypeSettings;
 }
 
 - (BOOL)canEdit

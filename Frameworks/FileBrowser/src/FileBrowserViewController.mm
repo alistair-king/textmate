@@ -1127,7 +1127,7 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 	if(newHistory.count)
 	{
 		self.history      = [newHistory mutableCopy];
-		self.historyIndex = std::clamp<NSInteger>([state decodeIntegerForKey:@"historyIndex"], 0, newHistory.count);
+		self.historyIndex = std::clamp<NSInteger>([state decodeIntegerForKey:@"historyIndex"], 0, newHistory.count - 1);
 
 		NSArray<NSURL*>* expandedURLs = [state decodeObjectForKey:@"expandedURLs"];
 		NSArray<NSURL*>* selectedURLs = [state decodeObjectForKey:@"selectedURLs"];
@@ -1139,9 +1139,10 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 {
 	[super encodeRestorableStateWithCoder:state];
 
+	// Up to five entries, including the current one (which may be far back).
 	NSMutableArray* history = [NSMutableArray array];
-	NSUInteger from = _history.count > 5 ? _history.count - 5 : 0;
-	for(NSUInteger i = from; i < _history.count; ++i)
+	NSUInteger from = std::min<NSUInteger>(_history.count > 5 ? _history.count - 5 : 0, _historyIndex);
+	for(NSUInteger i = from; i < std::min<NSUInteger>(from + 5, _history.count); ++i)
 	{
 		NSDictionary* record = _history[i];
 		NSNumber* scrollOffset = i == _historyIndex ? @(NSMinY(self.outlineView.visibleRect)) : record[@"scrollOffset"];
@@ -1215,7 +1216,7 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 		if(newHistory.count)
 		{
 			self.history      = newHistory;
-			self.historyIndex = std::clamp([fileBrowserState[@"historyIndex"] unsignedIntegerValue], (NSUInteger)0, newHistory.count);
+			self.historyIndex = std::clamp([fileBrowserState[@"historyIndex"] unsignedIntegerValue], (NSUInteger)0, newHistory.count - 1);
 
 			NSMutableArray<NSURL*>* expandedURLs = [NSMutableArray array];
 			for(NSString* urlString in fileBrowserState[@"expanded"])
@@ -2135,7 +2136,14 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 		return NO;
 
 	FileItem* item = [self.outlineView itemAtRow:row];
-	NSURL* newURL = [[item.URL URLByDeletingLastPathComponent] URLByAppendingPathComponent:fieldEditor.string isDirectory:item.isDirectory];
+	// A name, not a path: "/" (or "..") would move the item elsewhere.
+	NSString* name = fieldEditor.string;
+	if(!name.length || [name containsString:@"/"] || [name isEqualToString:@"."] || [name isEqualToString:@".."])
+	{
+		NSBeep();
+		return NO;
+	}
+	NSURL* newURL = [[item.URL URLByDeletingLastPathComponent] URLByAppendingPathComponent:name isDirectory:item.isDirectory];
 	if(![item.URL isEqual:newURL])
 	{
 		// Because of the animation we need to run this after field editor has been removed

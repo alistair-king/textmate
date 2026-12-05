@@ -23,7 +23,7 @@ static id TranslateAXRange(NSRange range, NSUInteger length, id (^process)(NSUIn
 		else
 			baseRange.location = range.location;
 	}
-	baseRange.location -= leftMargin;
+	baseRange.location = std::clamp(baseRange.location, leftMargin, leftMargin + length) - leftMargin; // a range in a margin would wrap around
 	return process(leftRange.length, baseRange, rightRange.length);
 }
 

@@ -3594,6 +3594,7 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 		controller = [DocumentWindowController new];
 	else if(controller.selectedDocument)
 		controller.selectedDocument.customName = @"not untitled"; // release potential untitled token used
+	controller.terminalOnlyWindow = NO; // a reused detached-terminal window is now a project window: it must not close with its last shell
 
 	NSDictionary* project;
 	if(![NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableFolderStateRestore])

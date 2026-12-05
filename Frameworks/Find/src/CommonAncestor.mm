@@ -23,6 +23,18 @@ static NSString* helper (NSArray<NSString*>* paths)
 			pathSeparatorIndex = i;
 	}
 
+	// All share the first maxLength characters. If every longer path goes on with
+	// '/', the shortest is a folder holding the others ("/a/b" and "/a/b/c.txt"):
+	// it is the ancestor, not its parent. ("/a/b" and "/a/bc" share only "/a".)
+	BOOL holdsOthers = NO, partialName = NO;
+	for(NSString* path in paths)
+	{
+		if(path.length > maxLength)
+			([path characterAtIndex:maxLength] == '/' ? holdsOthers : partialName) = YES;
+	}
+	if(holdsOthers && !partialName)
+		return [paths.firstObject substringToIndex:maxLength];
+
 	return pathSeparatorIndex ? [paths.firstObject substringToIndex:pathSeparatorIndex] : @"/";
 }
 
