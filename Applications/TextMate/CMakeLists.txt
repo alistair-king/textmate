@@ -164,20 +164,12 @@ endif()
 textmate_embed(TextMate mate "MacOS")
 textmate_embed(TextMate tm-theme-editor "MacOS")
 textmate_embed(TextMate ThemeEditor "Helpers" DIRECTORY)
-# Refresh the embedded app when only the theme editor or launcher changes.
-set_property(TARGET TextMate APPEND PROPERTY LINK_DEPENDS
-  "$<TARGET_FILE:ThemeEditor>" "$<TARGET_FILE:tm-theme-editor>")
 textmate_embed(TextMate tm-compare "MacOS")
 textmate_embed(TextMate Compare "Helpers" DIRECTORY)
-# Refresh the embedded app when only the compare helper or launcher changes.
-set_property(TARGET TextMate APPEND PROPERTY LINK_DEPENDS
-  "$<TARGET_FILE:Compare>" "$<TARGET_FILE:tm-compare>")
 textmate_embed(TextMate textmate-mcp "MacOS")
 textmate_embed(TextMate tm-codex "MacOS")
 textmate_embed(TextMate tm-claude "MacOS")
 textmate_embed(TextMate tm-copilot "MacOS")
-# The copy above runs after TextMate links, so relink when only the launcher changes.
-set_property(TARGET TextMate APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:tm-copilot>")
 textmate_embed(TextMate tm-opencode "MacOS")
 textmate_embed(TextMate tm-pi "MacOS")
 textmate_embed(TextMate tm_query "MacOS")
