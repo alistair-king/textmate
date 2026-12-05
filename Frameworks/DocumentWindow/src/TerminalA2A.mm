@@ -172,14 +172,14 @@ NSString* taskCursor(NSDictionary* task) {
     unlink(route.credentialFile.fileSystemRepresentation);
     for(TerminalA2ATask* task in route.tasks) {
         if(!active(task.value)) continue;
-        [self withdraw:task route:route];
+        [self withdraw:task route:route reason:@"its reviewer closed"];
         updateStatus(task.value, failed, @"The receiving terminal or MCP session closed.");
     }
     // Automatic reviews this terminal asked for: nobody waits for their findings now.
     for(TerminalA2ARoute* other in _routes) {
         for(TerminalA2ATask* task in other.tasks) {
             if(!task.automatic || !active(task.value) || ![task.sender isEqual:route.terminal]) continue;
-            [self withdraw:task route:other];
+            [self withdraw:task route:other reason:@"its requester closed"];
             updateStatus(task.value, canceled, @"The requesting terminal or MCP session closed.");
         }
     }
@@ -198,9 +198,10 @@ NSString* taskCursor(NSDictionary* task) {
         self.terminalInput(route.terminal, task.value[@"id"], [NSString stringWithFormat:@"TextMate: review request %@ is waiting. Use a2a_claim to take it: the diff is in the task it returns, not in the editor. Review it independently and answer with a2a_reply.", task.value[@"id"]]);
 }
 
-- (void)withdraw:(TerminalA2ATask*)task route:(TerminalA2ARoute*)route {
+// `reason` is for the log: a claimed request was typed already, a canceled one perhaps not.
+- (void)withdraw:(TerminalA2ATask*)task route:(TerminalA2ARoute*)route reason:(NSString*)reason {
     if(task.automatic && [task.value[@"status"][@"state"] isEqual:submitted] && self.terminalInput) {
-        os_log(a2aLog(), "Task %{public}@ withdrawn from terminal %{public}@", task.value[@"id"], route.terminal);
+        os_log(a2aLog(), "Task %{public}@ %{public}@, its prompt withdrawn from terminal %{public}@", task.value[@"id"], reason, route.terminal);
         self.terminalInput(route.terminal, task.value[@"id"], nil);
     }
 }
@@ -362,7 +363,7 @@ NSString* taskCursor(NSDictionary* task) {
         if([task.sender isEqual:sender] && [task.value[@"id"] isEqual:taskID]) {
             if(cancel && ![task.value[@"status"][@"state"] isEqual:canceled]) {
                 if(!active(task.value)) return TerminalA2AProblem(400, @"task_not_cancelable", @"Only a queued or in-progress task can be canceled.");
-                [self withdraw:task route:route];
+                [self withdraw:task route:route reason:@"canceled by the requester"];
                 updateStatus(task.value, canceled);
             }
             return [task.value copy];
@@ -620,7 +621,7 @@ NSString* taskCursor(NSDictionary* task) {
         for(TerminalA2ATask* task in route.tasks) {
             if(![task.value[@"id"] isEqual:arguments[@"taskId"]]) continue;
             if([task.value[@"status"][@"state"] isEqual:submitted]) {
-                [self withdraw:task route:route];
+                [self withdraw:task route:route reason:@"claimed"];
                 updateStatus(task.value, working);
             }
             return @{ @"task": [task.value copy], @"windowId": window[@"windowId"] };
@@ -631,7 +632,7 @@ NSString* taskCursor(NSDictionary* task) {
         for(TerminalA2ATask* task in route.tasks) {
             if(![task.value[@"status"][@"state"] isEqual:state]) continue;
             if([state isEqual:submitted]) {
-                [self withdraw:task route:route];
+                [self withdraw:task route:route reason:@"claimed"];
                 updateStatus(task.value, working);
             }
             return @{ @"task": [task.value copy], @"windowId": window[@"windowId"] };
