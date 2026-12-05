@@ -678,19 +678,23 @@ class MCPTests(unittest.TestCase):
         def serve(message, _):
             received.append((message["method"], message["arguments"]))
             return {"reported": True}
-        with context_server(serve) as environment:
+        # Failures are logged under HOME: a temporary one, never the user's own log.
+        with tempfile.TemporaryDirectory() as home, context_server(serve) as environment:
+            environment = dict(environment, HOME=home)
             for arguments in (["blocked", "permission"], ["done"], ["bogus"], ["done", "permission"]):
                 process = subprocess.run([EXECUTABLE, "--report-status", *arguments], input='{"hook_event_name": "Stop"}',
                                          env=environment, text=True, capture_output=True, timeout=5)
                 # Hook output and exit status feed back into the agent, so neither may change.
                 self.assertEqual((process.returncode, process.stdout, process.stderr), (0, "", ""))
-        self.assertEqual(received, [("report_agent_status", {"state": "blocked", "kind": "permission"}),
-                                    ("report_agent_status", {"state": "done"})])
-        # Outside a TextMate terminal the hook still succeeds quietly.
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("TM_CONTEXT_")}
-        process = subprocess.run([EXECUTABLE, "--report-status", "done"], input="{}", env=environment,
-                                 text=True, capture_output=True, timeout=5)
-        self.assertEqual((process.returncode, process.stdout, process.stderr), (0, "", ""))
+            self.assertEqual(received, [("report_agent_status", {"state": "blocked", "kind": "permission"}),
+                                        ("report_agent_status", {"state": "done"})])
+            # Outside a TextMate terminal the hook still succeeds quietly.
+            outside = {key: value for key, value in os.environ.items() if not key.startswith("TM_CONTEXT_")}
+            process = subprocess.run([EXECUTABLE, "--report-status", "done"], input="{}", env=dict(outside, HOME=home),
+                                     text=True, capture_output=True, timeout=5)
+            self.assertEqual((process.returncode, process.stdout, process.stderr), (0, "", ""))
+            with open(os.path.join(home, "Library", "Logs", "TextMate", "agent-status.log")) as log:
+                self.assertEqual(len(log.read().splitlines()), 3)  # the two invalid ones and the one outside
 
 
     @unittest.skipUnless(shutil.which("codex"), "Codex CLI is not installed")
