@@ -83,7 +83,12 @@ other agent's. Codex runs a hook only once you have trusted it: on the first
 launch it warns that hooks need review, so open `/hooks` and trust the seven
 TextMate hooks. Their text never changes, so this is needed once, not after
 each TextMate update. Until then Codex is never typed into. The hooks are
-left out when `TM_A2A_AUTOMATIC=0`. A
+left out when `TM_A2A_AUTOMATIC=0`. If a hook cannot reach TextMate (for example its
+connection variables are missing in the hook's environment, or TextMate
+refuses the report), `--report-status` still succeeds silently, so the agent
+is not disturbed, and records why in `~/Library/Logs/TextMate/agent-status.log`
+(and the unified log). Look there when an agent shows no status and is
+passed over for reviews with `reviewer_unpromptable`. A
 request that is claimed, canceled, or fails before it is typed is withdrawn.
 The line goes to the program as one bracketed paste followed by Return.
 

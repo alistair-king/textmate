@@ -217,6 +217,22 @@ class MCPTests(unittest.TestCase):
                                  text=True, capture_output=True, env=environment, timeout=10, check=True)
         return [json.loads(line) for line in process.stdout.splitlines()]
 
+    def test_report_status_logs_failures_silently(self):
+        # A hook's output and exit status go back to the agent, so --report-status
+        # stays silent and succeeds; why it failed is logged for the user instead.
+        with tempfile.TemporaryDirectory() as home:
+            environment = {"HOME": home, "PATH": "/usr/bin:/bin"}  # no TextMate connection variables
+            for state in ["working", "nonsense"]:
+                process = subprocess.run([EXECUTABLE, "--report-status", state], input="{}", text=True,
+                                         capture_output=True, env=environment, timeout=10)
+                self.assertEqual((process.returncode, process.stdout), (0, ""))
+            with open(os.path.join(home, "Library", "Logs", "TextMate", "agent-status.log")) as log:
+                lines = log.read().splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertIn("state working", lines[0])
+            self.assertIn("missing_environment", lines[0])
+            self.assertIn("state nonsense", lines[1])
+
     def test_language_tools_forward_and_validate(self):
         names = ["get_definition", "find_references", "get_document_symbols", "search_workspace_symbols", "get_hover"]
         received = []
