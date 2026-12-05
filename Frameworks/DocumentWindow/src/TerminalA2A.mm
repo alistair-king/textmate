@@ -1,9 +1,16 @@
 #import "TerminalA2A.h"
 #import "TerminalA2AHTTP.h"
 #import <EditorContextProtocol.h>
+#include <os/log.h>
 #include <signal.h>
 
 namespace {
+// Review routing and delivery, for `log stream --predicate 'subsystem == "com.macromates.TextMate.a2a"'`.
+os_log_t a2aLog() {
+    static os_log_t log = os_log_create("com.macromates.TextMate.a2a", "routing");
+    return log;
+}
+
 NSString* const cardPath = @"/.well-known/agent-card.json";
 NSString* const submitted = @"TASK_STATE_SUBMITTED";
 NSString* const working = @"TASK_STATE_WORKING";
@@ -154,6 +161,7 @@ NSString* taskCursor(NSDictionary* task) {
 
 - (void)retire:(TerminalA2ARoute*)route {
     if(!route.live) return;
+    os_log(a2aLog(), "Route %{public}@ (terminal %{public}@) retired", route.identifier, route.terminal);
     route.live = NO;
     for(dispatch_source_t watch in route.peers.allValues) dispatch_source_cancel(watch);
     [route.peers removeAllObjects];
@@ -184,13 +192,17 @@ NSString* taskCursor(NSDictionary* task) {
 // An automatic request is typed into the reviewer's terminal once that agent can
 // take a prompt; once claimed, canceled, or failed, it must not be typed at all.
 - (void)announce:(TerminalA2ATask*)task route:(TerminalA2ARoute*)route {
+    os_log(a2aLog(), "Task %{public}@ announced to terminal %{public}@ (route %{public}@)", task.value[@"id"], route.terminal, route.identifier);
+    if(!self.terminalInput) os_log_error(a2aLog(), "Task %{public}@: no terminal input handler", task.value[@"id"]);
     if(self.terminalInput)
         self.terminalInput(route.terminal, task.value[@"id"], [NSString stringWithFormat:@"TextMate: review request %@ is waiting. Use a2a_claim to take it: the diff is in the task it returns, not in the editor. Review it independently and answer with a2a_reply.", task.value[@"id"]]);
 }
 
 - (void)withdraw:(TerminalA2ATask*)task route:(TerminalA2ARoute*)route {
-    if(task.automatic && [task.value[@"status"][@"state"] isEqual:submitted] && self.terminalInput)
+    if(task.automatic && [task.value[@"status"][@"state"] isEqual:submitted] && self.terminalInput) {
+        os_log(a2aLog(), "Task %{public}@ withdrawn from terminal %{public}@", task.value[@"id"], route.terminal);
         self.terminalInput(route.terminal, task.value[@"id"], nil);
+    }
 }
 
 // Sessions blocked in a2a_send_review until their automatic review is answered.
@@ -507,20 +519,28 @@ NSString* taskCursor(NSDictionary* task) {
         // original one has since retired: its retained task is the answer.
         TerminalA2ARoute* selected = priorRoute;
         BOOL busy = NO, silent = NO;
+        if(selected)
+            os_log(a2aLog(), "Review %{public}@ from terminal %{public}@: a retry, kept on route %{public}@", arguments[@"messageId"], session, selected.identifier);
         if(!selected) {
+            os_log(a2aLog(), "Review %{public}@ from terminal %{public}@ (project %{public}@): choosing a reviewer", arguments[@"messageId"], session, sender.projectId);
             NSSet* waiting = [self waitingSessions];
             NSUInteger bestLoad = NSUIntegerMax;
             for(TerminalA2ARoute* candidate in _routes) {
-                if(!candidate.live || !candidate.automatic || [candidate.terminal isEqual:session] || ![candidate.projectId isEqual:sender.projectId]) continue;
-                // TextMate types the request only into an agent that reports its state;
-                // chosen, a silent one would leave the sender waiting for nothing.
-                if(![self acceptsPrompts:candidate]) { silent = YES; continue; }
-                if([waiting containsObject:candidate.terminal]) { busy = YES; continue; }
+                if(!candidate.live || [candidate.terminal isEqual:session]) continue;
+                NSString* skipped = nil;
                 NSUInteger pending = 0;
                 for(TerminalA2ATask* task in candidate.tasks) if(active(task.value)) ++pending;
-                if(pending >= taskLimit) continue;
-                if(pending < bestLoad) { selected = candidate; bestLoad = pending; }
+                if(!candidate.automatic) skipped = @"not automatic";
+                else if(![candidate.projectId isEqual:sender.projectId]) skipped = [NSString stringWithFormat:@"another project (%@)", candidate.projectId];
+                // TextMate types the request only into an agent that reports its state;
+                // chosen, a silent one would leave the sender waiting for nothing.
+                else if(![self acceptsPrompts:candidate]) { silent = YES; skipped = @"reports no status"; }
+                else if([waiting containsObject:candidate.terminal]) { busy = YES; skipped = @"waiting for its own review"; }
+                else if(pending >= taskLimit) skipped = @"too many tasks";
+                else if(pending < bestLoad) { selected = candidate; bestLoad = pending; }
+                os_log(a2aLog(), "  route %{public}@ (terminal %{public}@, %lu active): %{public}@", candidate.identifier, candidate.terminal, (unsigned long)pending, skipped ?: @"candidate");
             }
+            os_log(a2aLog(), "  chosen: %{public}@", selected ? selected.identifier : @"none");
         }
         if(!selected && silent && !busy)
             return editor_context::failure(@"The other agents for this project do not report their state to TextMate, so it cannot tell them about a review (for example GitHub Copilot, pi, opencode, Claude Code before 2.1.295, or Codex before its TextMate hooks are trusted in /hooks). Start a reviewer with tm-claude or tm-codex, or ask that agent to run a2a_claim, then request the review again.", @"reviewer_unpromptable");
@@ -592,6 +612,7 @@ NSString* taskCursor(NSDictionary* task) {
             route.projectId = arguments[@"projectId"];
             route.automatic = [arguments[@"automatic"] boolValue];
         }
+        os_log(a2aLog(), "Terminal %{public}@ (pid %d) registered as route %{public}@: project %{public}@, automatic %d%{public}s", session, peer, route.identifier, route.projectId, route.automatic, arguments[@"projectPath"] ? "" : " (unchanged)");
         return @{ @"cardUrl": [self cardURL:route], @"windowId": window[@"windowId"], @"credentialFile": route.credentialFile };
     }
     if(!route.peers[@(peer)]) return editor_context::failure(notRegistered, @"reviewer_unavailable");
