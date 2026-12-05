@@ -160,7 +160,7 @@ namespace command
 	{
 		NSData* data = [NSData dataWithBytesNoCopy:(void*)command.data() length:command.size() freeWhenDone:NO];
 
-		NSString* scriptPath = [NSString pathWithComponents:@[ NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject, NSBundle.mainBundle.bundleIdentifier, @"Scripts", hash(data) ]];
+		NSString* scriptPath = [NSString pathWithComponents:@[ NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject, NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName, @"Scripts", hash(data) ]]; // a tool or test binary has no bundle identifier
 		if(![NSFileManager.defaultManager isExecutableFileAtPath:scriptPath])
 		{
 			[NSFileManager.defaultManager createDirectoryAtPath:scriptPath.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nullptr];
@@ -199,9 +199,13 @@ namespace command
 		std::tie(stdinRead, stdinWrite) = io::create_pipe();
 		_input_ranges = _command.input == input::nothing ? (close(stdinWrite), ng::ranges_t()) : _delegate->write_unit_to_fd(stdinWrite, _command.input, _command.input_fallback, _command.input_format, _command.scope_selector, _environment, &_input_was_selection);
 
-		auto textOutHandler = ^(char const* bytes, size_t len) { _out.insert(_out.end(), bytes, bytes + len); };
-		auto htmlOutHandler = ^(char const* bytes, size_t len) { send_html_data(bytes, len); };
-		auto stderrHandler  = ^(char const* bytes, size_t len) { _err.insert(_err.end(), bytes, bytes + len); };
+		// The readers can outlive the command: a background child holding its output
+		// open writes after completion fired 500 ms past exit (see run_command), when
+		// this runner may be gone. Output arriving after did_exit() is dropped.
+		std::weak_ptr<runner_t> weakRunner = shared_from_this();
+		auto textOutHandler = ^(char const* bytes, size_t len) { if(auto runner = weakRunner.lock()) runner->_out.insert(runner->_out.end(), bytes, bytes + len); };
+		auto htmlOutHandler = ^(char const* bytes, size_t len) { if(auto runner = weakRunner.lock(); runner && runner->_delegate) runner->send_html_data(bytes, len); };
+		auto stderrHandler  = ^(char const* bytes, size_t len) { if(auto runner = weakRunner.lock()) runner->_err.insert(runner->_err.end(), bytes, bytes + len); };
 
 		runner_ptr runner = shared_from_this();
 		auto completionHandler = ^(int rc) {

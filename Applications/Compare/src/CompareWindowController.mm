@@ -550,6 +550,7 @@ static NSURL* TextMateApplicationURL ()
 		if(!tab.diffView)
 			continue;
 		tab.node = nil; // nothing to copy until compared again
+		[self.window.undoManager removeAllActionsWithTarget:tab.diffView]; // a redo would land on the other file
 		[tab.diffView setBranch:_branches[0] onLeft:YES];
 		[tab.diffView setBranch:_branches[1] onLeft:NO];
 		[tab.diffView showLoading:_files ? @"Comparing the files…" : @"Comparing folders…"];

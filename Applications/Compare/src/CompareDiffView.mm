@@ -1392,6 +1392,13 @@ static CGFloat const kFindBarHeight = 34;
 			[self showPrepared:*prepared change:keptChange];
 			if(fromDisk && !_message)
 			{
+				// Undo and redo of copies hold whole files as last loaded: replayed over
+				// text that changed on disk since, they would bring the old text back.
+				for(size_t i = 0; i < 2; ++i)
+				{
+					if(!(_saved[i] == _data[i] || [_saved[i] isEqual:_data[i]]))
+						[_hostWindow.undoManager removeAllActionsWithTarget:self];
+				}
 				_saved[0] = _data[0];
 				_saved[1] = _data[1];
 			}
