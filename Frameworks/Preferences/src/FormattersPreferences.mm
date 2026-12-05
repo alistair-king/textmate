@@ -9,10 +9,21 @@ static NSString* const kColumnGlob      = @"glob";
 static NSString* const kColumnName      = @"name";
 static NSString* const kColumnCommand   = @"command";
 static NSString* const kColumnStatus    = @"status";
+static NSString* const kColumnAllowed   = @"allowed";
+
+// The formatCommand answers, sorted by command.
+static NSArray<NSString*>* ApprovedCommands ()
+{
+	NSDictionary* approvals = [NSUserDefaults.standardUserDefaults dictionaryForKey:kUserDefaultsFormatCommandApprovalsKey];
+	return [approvals.allKeys sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+}
 
 @interface FormattersPreferences () <NSTableViewDelegate, NSTableViewDataSource>
 {
 	NSTableView* _tableView;
+	NSTableView* _approvalsTableView; // formatCommand answers
+	NSArray<NSString*>* _approvedCommands;
+	NSButton* _removeApprovalButton;
 }
 @end
 
@@ -83,21 +94,96 @@ static NSString* const kColumnStatus    = @"status";
 	infoLabel.textColor = NSColor.secondaryLabelColor;
 	[infoLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
 
-	NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 622, 454)];
+	// The formatCommand values from .tm_properties that were asked about: a project
+	// can ship one, so each runs only once allowed. Removing one asks again.
+	NSTableColumn* allowedCol   = [self columnWithIdentifier:kColumnAllowed title:@"Allowed" editable:YES width:60 resizingMask:NSTableColumnNoResizing];
+	NSTableColumn* approvedCol  = [self columnWithIdentifier:kColumnCommand title:@"Command" editable:NO width:480 resizingMask:NSTableColumnAutoresizingMask];
+	NSButtonCell* allowedCell = [[NSButtonCell alloc] init];
+	allowedCell.buttonType  = NSButtonTypeSwitch;
+	allowedCell.controlSize = NSControlSizeSmall;
+	allowedCell.title       = @"";
+	allowedCol.dataCell = allowedCell;
+
+	_approvalsTableView = [[NSTableView alloc] initWithFrame:NSZeroRect];
+	_approvalsTableView.allowsColumnReordering  = NO;
+	_approvalsTableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+	_approvalsTableView.delegate                = self;
+	_approvalsTableView.dataSource              = self;
+	_approvalsTableView.usesAlternatingRowBackgroundColors = YES;
+	for(NSTableColumn* col in @[ allowedCol, approvedCol ])
+		[_approvalsTableView addTableColumn:col];
+
+	NSScrollView* approvalsScrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+	approvalsScrollView.hasVerticalScroller = YES;
+	approvalsScrollView.autohidesScrollers  = YES;
+	approvalsScrollView.borderType          = NSBezelBorder;
+	approvalsScrollView.documentView        = _approvalsTableView;
+
+	NSTextField* approvalsLabel = OakCreateLabel(@"Commands from .tm_properties (formatCommand) run only once allowed:");
+	NSTextField* approvalsInfo  = OakCreateLabel(@"Remove one to be asked again the next time it would run.");
+	approvalsInfo.textColor = NSColor.secondaryLabelColor;
+	[approvalsInfo setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	_removeApprovalButton = OakCreateButton(@"Remove");
+	_removeApprovalButton.target  = self;
+	_removeApprovalButton.action  = @selector(removeApproval:);
+	_removeApprovalButton.enabled = NO;
+	[_removeApprovalButton setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 622, 600)];
 
 	NSDictionary* views = @{
-		@"scrollView": scrollView,
-		@"detect":     detectButton,
-		@"info":       infoLabel,
+		@"scrollView":     scrollView,
+		@"detect":         detectButton,
+		@"info":           infoLabel,
+		@"approvalsLabel": approvalsLabel,
+		@"approvals":      approvalsScrollView,
+		@"approvalsInfo":  approvalsInfo,
+		@"remove":         _removeApprovalButton,
 	};
 
 	OakAddAutoLayoutViewsToSuperview(views.allValues, view);
 
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[scrollView(>=50)]-|" options:0 metrics:nil views:views]];
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[info]-[detect]-|" options:NSLayoutFormatAlignAllCenterY metrics:nil views:views]];
-	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-[scrollView(>=50)]-8-[detect]-|" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[approvalsLabel]-(>=8)-|" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[approvals]-|" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[approvalsInfo]-[remove]-|" options:NSLayoutFormatAlignAllCenterY metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-[scrollView(>=50)]-8-[detect]-20-[approvalsLabel]-6-[approvals(==120)]-8-[remove]-|" options:0 metrics:nil views:views]];
 
 	self.view = view;
+	_approvedCommands = ApprovedCommands();
+}
+
+- (void)viewWillAppear
+{
+	[super viewWillAppear];
+	_approvedCommands = ApprovedCommands(); // answered from the editor meanwhile
+	[_approvalsTableView reloadData];
+	_removeApprovalButton.enabled = NO;
+}
+
+- (void)setAnswer:(id)answer forCommand:(NSString*)command
+{
+	NSMutableDictionary* approvals = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kUserDefaultsFormatCommandApprovalsKey] mutableCopy] ?: [NSMutableDictionary dictionary];
+	approvals[command] = answer;
+	[NSUserDefaults.standardUserDefaults setObject:approvals forKey:kUserDefaultsFormatCommandApprovalsKey];
+	_approvedCommands = ApprovedCommands();
+	[_approvalsTableView reloadData];
+	_removeApprovalButton.enabled = _approvalsTableView.selectedRow != -1;
+}
+
+- (IBAction)removeApproval:(id)sender
+{
+	NSInteger row = _approvalsTableView.selectedRow;
+	if(row >= 0 && row < _approvedCommands.count)
+		[self setAnswer:nil forCommand:_approvedCommands[row]];
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification*)notification
+{
+	if(notification.object == _approvalsTableView)
+		_removeApprovalButton.enabled = _approvalsTableView.selectedRow != -1;
 }
 
 - (IBAction)redetect:(id)sender
@@ -112,6 +198,8 @@ static NSString* const kColumnStatus    = @"status";
 
 - (void)tableView:(NSTableView*)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn*)col row:(NSInteger)row
 {
+	if(tableView == _approvalsTableView)
+		return;
 	FormatterEntry* entry = [FormatterRegistry sharedInstance].allEntries[row];
 	if([col.identifier isEqualToString:kColumnStatus])
 	{
@@ -126,11 +214,20 @@ static NSString* const kColumnStatus    = @"status";
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView
 {
+	if(tableView == _approvalsTableView)
+		return _approvedCommands.count;
 	return [FormatterRegistry sharedInstance].allEntries.count;
 }
 
 - (id)tableView:(NSTableView*)tableView objectValueForTableColumn:(NSTableColumn*)col row:(NSInteger)row
 {
+	if(tableView == _approvalsTableView)
+	{
+		NSString* command = _approvedCommands[row];
+		if([col.identifier isEqualToString:kColumnAllowed])
+			return @([[NSUserDefaults.standardUserDefaults dictionaryForKey:kUserDefaultsFormatCommandApprovalsKey][command] boolValue]);
+		return command;
+	}
 	FormatterEntry* entry = [FormatterRegistry sharedInstance].allEntries[row];
 	if([col.identifier isEqualToString:kColumnEnabled])
 		return @(entry.enabled);
@@ -147,6 +244,12 @@ static NSString* const kColumnStatus    = @"status";
 
 - (void)tableView:(NSTableView*)tableView setObjectValue:(id)value forTableColumn:(NSTableColumn*)col row:(NSInteger)row
 {
+	if(tableView == _approvalsTableView)
+	{
+		if([col.identifier isEqualToString:kColumnAllowed] && row < _approvedCommands.count)
+			[self setAnswer:@([value boolValue]) forCommand:_approvedCommands[row]];
+		return;
+	}
 	if([col.identifier isEqualToString:kColumnEnabled])
 		[[FormatterRegistry sharedInstance] setEnabled:[value boolValue] forEntryAtIndex:row];
 	else if([col.identifier isEqualToString:kColumnCommand])
