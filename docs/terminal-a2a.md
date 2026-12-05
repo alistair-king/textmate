@@ -112,6 +112,28 @@ registration and the standing review instructions for that session; it then
 neither requests nor receives automatic reviews. For example, `TM_A2A_AUTOMATIC=0 tm-codex` retains the manual workflow
 below. Explicit card URLs continue to use asynchronous submission.
 
+### When a review is not picked up
+
+TextMate logs how each automatic review is routed and delivered. Stream it
+while you reproduce the problem (the full path matters: in zsh, `log` alone
+is a shell builtin):
+
+```
+/usr/bin/log stream --level debug --predicate 'subsystem == "com.macromates.TextMate.a2a"'
+```
+
+- **Routing** (`routing`): registrations, with project and automatic flag; for
+  each review, every candidate reviewer with why it was skipped (another
+  project, reports no status, waiting for its own review) and the one chosen;
+  announcements, withdrawals and retired routes.
+- **Delivery** (`prompts`): a prompt queued or withdrawn in a tab; why it is
+  held (not at rest, blocked, the user's draft); when it is typed. Status
+  reports and drafts starting or ending are debug lines, shown only with
+  `--level debug`.
+
+A request that is announced but never typed shows `prompt held` with the
+reason, or `is not in this panel` if the tab could not be found.
+
 ## Try the round-trip
 
 1. Launch the updated TextMate build. Open two embedded terminal tabs and

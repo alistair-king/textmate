@@ -8,6 +8,7 @@
 #include <sys/un.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <os/log.h>
 
 @interface EditorContextSnapshot ()
 @property (copy) NSDictionary* (^renderer)(double);
@@ -217,6 +218,7 @@
             _a2a.terminalInput = ^(NSString* session, NSString* key, NSString* text){
                 void (^input)(NSString*, NSString*) = weakSelf.registrations[session][@"input"];
                 if(input) input(key, text);
+                else os_log_error(os_log_create("com.macromates.TextMate.a2a", "routing"), "No terminal registered as %{public}@ for prompt %{public}@", session, key);
             };
             _a2a.terminalAcceptsPrompts = ^BOOL(NSString* session){
                 BOOL (^promptable)(void) = weakSelf.registrations[session][@"promptable"];

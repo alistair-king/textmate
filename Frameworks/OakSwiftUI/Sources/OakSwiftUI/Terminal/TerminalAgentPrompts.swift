@@ -16,9 +16,9 @@ import SwiftTerm
 /// user's next Return.
 struct TerminalAgentPrompts {
     private(set) var pending: [(key: String, text: String)] = []
-    private var atRest = false
-    private var blocked = false
-    private var userDraft = false
+    private(set) var atRest = false
+    private(set) var blocked = false
+    private(set) var userDraft = false
     /// The agent reports its state (OSC 7501 or hooks), so a prompt can ever be typed.
     private(set) var reportsStatus = false
     /// Counts status reports, so a caller can tell whether one arrived meanwhile.
@@ -65,4 +65,14 @@ struct TerminalAgentPrompts {
     }
 
     var hasPending: Bool { !pending.isEmpty }
+
+    /// Why a pending prompt is not typed yet, for the log; nil when none waits or it can be typed.
+    var holdReason: String? {
+        guard hasPending else { return nil }
+        if !reportsStatus { return "the agent reports no status" }
+        if blocked { return "the agent is blocked on an approval or question" }
+        if !atRest { return "the agent is not at rest" }
+        if userDraft { return "the input line may hold the user's draft (a plain Return releases it)" }
+        return nil
+    }
 }

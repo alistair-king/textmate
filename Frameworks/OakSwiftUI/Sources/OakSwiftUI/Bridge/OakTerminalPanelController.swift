@@ -3,6 +3,9 @@ import Darwin
 import os
 import SwiftTerm
 
+/// Review prompts typed for agents; see TerminalA2A.mm for the routing half.
+private let a2aLog = Logger(subsystem: "com.macromates.TextMate.a2a", category: "prompts")
+
 // Keep the terminal's grid valid even when the outer panel is temporarily compressed to zero.
 @MainActor
 private final class TerminalContainer: NSView {
@@ -374,7 +377,11 @@ private final class TerminalContainer: NSView {
             if !event.modifierFlags.contains(.command) {
                 let input: TerminalAgentPrompts.UserInput = plain && (event.keyCode == 36 || event.keyCode == 76) ? .submit :
                     plain && event.keyCode == 53 ? .other : .edit
+                let hadDraft = sessions[index].prompts.userDraft
                 sessions[index].prompts.user(input)
+                if sessions[index].prompts.userDraft != hadDraft {
+                    a2aLog.debug("Terminal \(self.sessions[index].uuid.uuidString, privacy: .public): draft \(self.sessions[index].prompts.userDraft ? "started" : "ended", privacy: .public)")
+                }
                 if input == .submit && sessions[index].prompts.hasPending { deliverPromptsUnlessBusy(after: sessions[index]) }
             }
         }
@@ -399,7 +406,11 @@ private final class TerminalContainer: NSView {
     /// Queues `text` as a prompt for the agent in a session, typed once that agent can
     /// take it (see TerminalAgentPrompts); nil `text` withdraws the prompt under `key`.
     @objc public func queueAgentPrompt(_ text: String?, key: String, session identifier: UUID) {
-        guard let index = sessions.firstIndex(where: { $0.uuid == identifier }) else { return }
+        guard let index = sessions.firstIndex(where: { $0.uuid == identifier }) else {
+            a2aLog.error("Prompt \(key, privacy: .public): terminal \(identifier.uuidString, privacy: .public) is not in this panel")
+            return
+        }
+        a2aLog.notice("Prompt \(key, privacy: .public) \(text == nil ? "withdrawn from" : "queued for", privacy: .public) terminal \(identifier.uuidString, privacy: .public)")
         if let text { sessions[index].prompts.queue(text, key: key) } else { sessions[index].prompts.withdraw(key: key) }
         deliverPrompts(at: index)
         rebuildTabs()
@@ -417,6 +428,8 @@ private final class TerminalContainer: NSView {
         sessions[index].agentStatus.update(records)
         _ = sessions[index].attention.update(records: records, isSelected: sessions[index].id == selectedID)
         sessions[index].prompts.statusChanged(records.map(\.state))
+        let prompts = sessions[index].prompts
+        a2aLog.debug("Terminal \(self.sessions[index].uuid.uuidString, privacy: .public) status: \(records.map { "\($0.id.isEmpty ? "root" : $0.id)=\($0.state)" }.joined(separator: " "), privacy: .public) atRest=\(prompts.atRest) blocked=\(prompts.blocked) draft=\(prompts.userDraft) pending=\(prompts.pending.count)")
         deliverPrompts(at: index)
         rebuildTabs()
     }
@@ -441,8 +454,19 @@ private final class TerminalContainer: NSView {
     }
 
     private func deliverPrompts(at index: Int) {
-        guard let text = sessions[index].prompts.takeDeliverable() else { return }
-        (sessions[index].terminal as? FileLinkTerminalView)?.typePrompt(text)
+        let uuid = sessions[index].uuid.uuidString
+        guard let text = sessions[index].prompts.takeDeliverable() else {
+            if let reason = sessions[index].prompts.holdReason {
+                a2aLog.notice("Terminal \(uuid, privacy: .public): prompt held, \(reason, privacy: .public)")
+            }
+            return
+        }
+        guard let terminal = sessions[index].terminal as? FileLinkTerminalView else {
+            a2aLog.error("Terminal \(uuid, privacy: .public): prompt dropped, the terminal cannot type it")
+            return
+        }
+        a2aLog.notice("Terminal \(uuid, privacy: .public): prompt typed")
+        terminal.typePrompt(text)
     }
 
     /// Input the user gave a session other than by typing (paste, file drop).
