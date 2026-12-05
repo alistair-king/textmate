@@ -19,6 +19,27 @@
 	[TMDCommand registerObject:[self new] forCommand:@"popup"];
 }
 
+// Suggestions come from a bundle command: keep dictionaries with a display string.
+static NSArray* ValidSuggestions (id items)
+{
+	NSMutableArray* res = [NSMutableArray array];
+	for(NSDictionary* item in [items isKindOfClass:NSArray.class] ? items : @[ ])
+	{
+		if(![item isKindOfClass:NSDictionary.class] || ![item[@"display"] isKindOfClass:NSString.class])
+			continue;
+		NSMutableDictionary* valid = [item mutableCopy];
+		for(NSString* key in @[ @"match", @"insert", @"image" ]) // read as strings
+		{
+			if(valid[key] && ![valid[key] isKindOfClass:NSString.class])
+				[valid removeObjectForKey:key];
+		}
+		if(id children = valid[@"children"])
+			valid[@"children"] = ValidSuggestions(children);
+		[res addObject:valid];
+	}
+	return res;
+}
+
 - (void)handleCommand:(CLIProxy*)proxy
 {
 	NSDictionary* args = [proxy parameters];
@@ -32,6 +53,7 @@
 	NSArray* suggestions = [args objectForKey:@"suggestions"];
 	if([suggestions isKindOfClass:[NSString class]])
 		suggestions = [NSPropertyListSerialization propertyListWithData:[(NSString*)suggestions dataUsingEncoding:NSUTF8StringEncoding] options:NSPropertyListImmutable format:NULL error:NULL];
+	suggestions = ValidSuggestions(suggestions);
 
 	TMDIncrementalPopUpMenu* xPopUp = [[TMDIncrementalPopUpMenu alloc] initWithItems:suggestions alreadyTyped:filter staticPrefix:prefix additionalWordCharacters:allow caseSensitive:!caseInsensitive writeChoiceToFileDescriptor:(wait ? [proxy outputHandle] : nil)];
 

@@ -106,7 +106,10 @@ struct expand_visitor
 			{
 				if(it == last)
 					break;
-				res += *it++;
+				// Past a whole character: Onigmo would match empty again at a byte inside it.
+				char const* next = it + std::min<size_t>(utf8::multibyte<char>::is_start(*it) ? utf8::multibyte<char>::length(*it) : 1, last - it);
+				res.insert(res.end(), it, next);
+				it = next;
 			}
 		}
 		res.insert(res.end(), it, last);
@@ -142,8 +145,9 @@ struct expand_visitor
 
 	static std::string capitalize (std::string const& src)
 	{
-		static regexp::pattern_t const words  = "\\A\\p{^Lower}+\\z|\\b\\p{Upper}\\p{^Upper}+?\\b";
-		static regexp::pattern_t const upcase = "^([\\W\\d]*)(\\w[-\\w]*)|\\b((?!(?:else|from|over|then|when)\\b)\\w[-\\w]{3,}|\\w[-\\w]*[\\W\\d]*$)";
+		// (?u): Onigmo’s Ruby syntax makes \w, \W and \b ASCII-only, so “æblegrød” would capitalize as “æBlegrød”.
+		static regexp::pattern_t const words  = "(?u)\\A\\p{^Lower}+\\z|\\b\\p{Upper}\\p{^Upper}+?\\b";
+		static regexp::pattern_t const upcase = "(?u)^([\\W\\d]*)(\\w[-\\w]*)|\\b((?!(?:else|from|over|then|when)\\b)\\w[-\\w]{3,}|\\w[-\\w]*[\\W\\d]*$)";
 		return format_string::replace(format_string::replace(src, words, "${0:/downcase}"), upcase, "${1:?$1\\u$2:\\u$0}");
 	}
 

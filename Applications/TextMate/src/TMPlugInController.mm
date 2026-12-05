@@ -58,6 +58,11 @@ static id CreateInstanceOfPlugInClass (Class cl, TMPlugInController* controller)
 	{
 		NSString* identifier = [bundle objectForInfoDictionaryKey:@"CFBundleIdentifier"];
 		NSString* name = [bundle objectForInfoDictionaryKey:@"CFBundleName"];
+		if(![identifier isKindOfClass:NSString.class])
+		{
+			NSLog(@"Skip plug-in without a bundle identifier: %@", aPath);
+			return;
+		}
 
 		NSArray* blacklist = [NSUserDefaults.standardUserDefaults stringArrayForKey:kUserDefaultsDisabledPlugInsKey];
 		if([blacklist containsObject:identifier])
@@ -111,7 +116,7 @@ static id CreateInstanceOfPlugInClass (Class cl, TMPlugInController* controller)
 		}
 		else
 		{
-			NSLog(@"Skip plug-in at path: %@ (already loaded %@)", identifier, [self.loadedPlugIns[identifier] bundlePath]);
+			NSLog(@"Skip plug-in at path: %@ (already loaded %@)", aPath, [NSBundle bundleForClass:[self.loadedPlugIns[identifier] class]].bundlePath); // the instance of its principal class, not a bundle
 		}
 	}
 	else

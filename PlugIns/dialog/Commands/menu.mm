@@ -62,13 +62,21 @@ echo '{ items = ({title = "foo"; header = 1;},{title = "bar";}); }' | "$DIALOG" 
 
 	NSInteger itemId = 0;
 	BOOL inSection = NO;
-	for(NSDictionary* menuItem : menuItems)
+	// Items come from a bundle command: skip any that are not a dictionary with a title.
+	for(NSDictionary* menuItem in [menuItems isKindOfClass:NSArray.class] ? menuItems : @[ ])
 	{
-		if([[menuItem objectForKey:@"separator"] intValue])
+		if(![menuItem isKindOfClass:NSDictionary.class])
+			continue;
+		if(![[menuItem objectForKey:@"separator"] respondsToSelector:@selector(intValue)] || ![[menuItem objectForKey:@"separator"] intValue])
+		{
+			if(![[menuItem objectForKey:@"title"] isKindOfClass:NSString.class])
+				continue;
+		}
+		if([[menuItem objectForKey:@"separator"] respondsToSelector:@selector(intValue)] && [[menuItem objectForKey:@"separator"] intValue])
 		{
 			[menu addItem:[NSMenuItem separatorItem]];
 		}
-		else if([[menuItem objectForKey:@"header"] intValue])
+		else if([[menuItem objectForKey:@"header"] respondsToSelector:@selector(intValue)] && [[menuItem objectForKey:@"header"] intValue])
 		{
 			[menu addItemWithTitle:[menuItem objectForKey:@"title"] action:NULL keyEquivalent:@""];
 			inSection = YES;

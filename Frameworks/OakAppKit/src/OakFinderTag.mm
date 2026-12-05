@@ -67,10 +67,13 @@
 
 + (NSArray<OakFinderTag*>*)finderTagsFromData:(NSData*)data
 {
+	// The xattr is any file's to set: expect an array of strings, skip the rest.
 	id plist = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:nil error:nil];
 	NSMutableArray<OakFinderTag*>* finderTags = [NSMutableArray array];
-	for(NSString* tag in plist)
+	for(NSString* tag in [plist isKindOfClass:NSArray.class] ? plist : @[ ])
 	{
+		if(![tag isKindOfClass:NSString.class])
+			continue;
 		NSArray* tagComponents = [tag componentsSeparatedByString:@"\n"];
 		if([tagComponents count] == 2)
 				[finderTags addObject:[OakFinderTag tagWithDisplayName:tagComponents[0] label:[tagComponents[1] integerValue]]];
