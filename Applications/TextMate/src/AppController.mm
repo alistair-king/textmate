@@ -1148,14 +1148,11 @@ static KVDB* commandPaletteFrecencyDB ()
 			NSMenuItem* menuItem = item.sourceMenuItem;
 			if(menuItem && menuItem.action)
 			{
-				@try {
-					id target = [NSApp targetForAction:menuItem.action to:menuItem.target from:menuItem];
-					if(target)
-						[NSApp sendAction:menuItem.action to:target from:menuItem];
-				}
-				@catch (NSException* e) {
-					NSLog(@"CommandPalette: failed to execute '%@': %@", item.title, e.reason);
-				}
+				// No @try: OakDebug's handler ends the app on any exception raised here
+				// before a @catch could run, so one would only suggest otherwise.
+				id target = [NSApp targetForAction:menuItem.action to:menuItem.target from:menuItem];
+				if(target)
+					[NSApp sendAction:menuItem.action to:target from:menuItem];
 			}
 			break;
 		}
