@@ -1848,9 +1848,11 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 			if((flag && !child.isSymbolicLink || [_expandedURLs containsObject:child.URL] || [child.URL.scheme isEqualToString:@"scm"]) && [self.outlineView isExpandable:child])
 				[self.outlineView expandItem:child expandChildren:flag && !child.isSymbolicLink];
 
-			if([_selectedURLs containsObject:child.URL])
+			// No row while an ancestor is collapsed: the URL stays pending for when it is shown.
+			NSInteger const row = [_selectedURLs containsObject:child.URL] ? [self.outlineView rowForItem:child] : -1;
+			if(row != -1)
 			{
-				[self.outlineView selectRowIndexes:[NSIndexSet indexSetWithIndex:[self.outlineView rowForItem:child]] byExtendingSelection:YES];
+				[self.outlineView selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:YES];
 				[_selectedURLs removeObject:child.URL];
 			}
 		}
@@ -2245,6 +2247,16 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 // = Accepting Drops =
 // ===================
 
+// As Finder: moved within a volume, copied to another (Option toggles), linked
+// with Control. The cursor shows it while dragging, and the drop must do the same.
+static NSDragOperation DropOperation (NSURL* draggedURL, NSURL* dropURL)
+{
+	BOOL linkOperation   = (NSApp.currentEvent.modifierFlags & NSEventModifierFlagControl) == NSEventModifierFlagControl;
+	BOOL toggleOperation = (NSApp.currentEvent.modifierFlags & NSEventModifierFlagOption) == NSEventModifierFlagOption;
+	BOOL sameSource      = path::device(draggedURL.fileSystemRepresentation) == path::device(dropURL.fileSystemRepresentation);
+	return linkOperation ? NSDragOperationLink : ((sameSource != toggleOperation) ? NSDragOperationMove : NSDragOperationCopy);
+}
+
 - (NSDragOperation)outlineView:(NSOutlineView*)outlineView validateDrop:(id <NSDraggingInfo>)info proposedItem:(FileItem*)item proposedChildIndex:(NSInteger)childIndex
 {
 	NSURL* dropURL = (item ?: self.fileItem).resolvedURL.filePathURL;
@@ -2254,15 +2266,10 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 	NSPasteboard* pboard  = info.draggingPasteboard;
 	NSArray<NSURL*>* draggedURLs = [pboard readObjectsForClasses:@[ [NSURL class] ] options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }];
 
-	dev_t targetDevice   = path::device(dropURL.fileSystemRepresentation);
-	BOOL linkOperation   = (NSApp.currentEvent.modifierFlags & NSEventModifierFlagControl) == NSEventModifierFlagControl;
-	BOOL toggleOperation = (NSApp.currentEvent.modifierFlags & NSEventModifierFlagOption) == NSEventModifierFlagOption;
-
 	// We accept the drop as long as it is valid for at least one of the items
 	for(NSURL* draggedURL in draggedURLs)
 	{
-		BOOL sameSource = (path::device(draggedURL.fileSystemRepresentation) == targetDevice);
-		NSDragOperation operation = linkOperation ? NSDragOperationLink : ((sameSource != toggleOperation) ? NSDragOperationMove : NSDragOperationCopy);
+		NSDragOperation operation = DropOperation(draggedURL, dropURL);
 
 		// Can’t move into same location
 		NSString* parentPath = draggedURL.path.stringByDeletingLastPathComponent;
@@ -2284,12 +2291,17 @@ static NSDragOperation filter (NSDragOperation mask)
 {
 	FileItem* newParent = item ?: self.fileItem;
 
-	NSDragOperation op = filter(info.draggingSourceOperationMask);
+	NSArray<NSURL*>* draggedURLs = [self URLsFromPasteboard:info.draggingPasteboard];
+	NSURL* dropURL = newParent.resolvedURL.filePathURL;
+	// What validateDrop: showed, if the source allows it: e.g. copied, not moved, from another volume.
+	NSDragOperation op = draggedURLs.count && dropURL ? DropOperation(draggedURLs.firstObject, dropURL) & info.draggingSourceOperationMask : 0;
+	if(op == 0)
+		op = filter(info.draggingSourceOperationMask);
 	if(op == 0 || ![self.outlineView isExpandable:newParent] || !newParent.resolvedURL.isFileURL)
 		return NO;
 
 	NSMutableDictionary<NSURL*, NSURL*>* urls = [NSMutableDictionary dictionary];
-	for(NSURL* url in [self URLsFromPasteboard:info.draggingPasteboard])
+	for(NSURL* url in draggedURLs)
 		urls[url] = [newParent.resolvedURL URLByAppendingPathComponent:url.lastPathComponent isDirectory:op != NSDragOperationLink && url.hasDirectoryPath];
 
 	switch(op)

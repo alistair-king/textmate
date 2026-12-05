@@ -376,8 +376,12 @@ namespace // wrap in anonymous namespace to avoid clashing with other callbacks 
 
 struct socket_observer_t
 {
-	socket_observer_t () : state(command), bytesLeft(0) { }
+	socket_observer_t (bool local) : local(local), state(command), bytesLeft(0) { }
 
+	// Connected through mate's Unix socket, not the rmate TCP port. A TCP peer (a
+	// remote host, or any local process) may only open the data it sends: not
+	// name local files or documents, whose contents data-on-close would send back.
+	bool local;
 	std::vector<record_t> records;
 	enum { command, arguments, data, done } state;
 	std::string line;
@@ -505,6 +509,11 @@ struct socket_observer_t
 		for(auto& record : records)
 		{
 			std::map<std::string, std::string>& args = record.arguments;
+			if(!local)
+			{
+				for(char const* key : { "path", "uuid", "authorization" })
+					args.erase(key);
+			}
 			bool wait             = args["wait"] == "yes";
 			bool writeBackOnSave  = args["data-on-save"] == "yes";
 			bool writeBackOnClose = args["data-on-close"] == "yes";
@@ -589,6 +598,8 @@ struct socket_observer_t
 
 	void handle_marks (socket_t const& socket)
 	{
+		if(!local) // marks name local files or documents
+			return;
 		for(auto& record : records)
 		{
 			if(record.command != "clear-mark" && record.command != "set-mark")
@@ -633,6 +644,9 @@ static bool rmate_connection_handler_t (socket_t const& socket)
 	if(len == -1)
 		perror("rmate: write");
 
-	new socket_callback_t(socket_observer_t(), newFd);
+	sockaddr_storage listening;
+	socklen_t listeningLen = sizeof(listening);
+	bool const local = getsockname(socket, (sockaddr*)&listening, &listeningLen) == 0 && listening.ss_family == AF_UNIX;
+	new socket_callback_t(socket_observer_t(local), newFd);
 	return true;
 }

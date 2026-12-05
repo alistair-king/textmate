@@ -85,16 +85,29 @@ connection_t& connection_t::operator>> (size_t& res)
 
 connection_t& connection_t::operator>> (std::string& res)
 {
+	// The peer is not trusted (the privileged helper reads before authorizing): a
+	// length it cannot have, an early end, or a stall (receive timeout) ends the
+	// connection. Later reads then see its end at once and yield nothing.
+	static std::string::size_type const kMaxStringSize = 1024 * 1024 * 1024;
 	std::string::size_type size = 0;
 	*this >> size;
+	res.clear();
+	if(size > kMaxStringSize)
+	{
+		shutdown(_socket, SHUT_RDWR);
+		return *this;
+	}
 	res.resize(size);
 	for(size_t i = 0; i < size; )
 	{
 		ssize_t len = read(_socket, &res[0] + i, size - i);
-		if(len == -1)
+		if(len <= 0)
 		{
-			perror("connection_t: read");
-			abort();
+			if(len == -1)
+				perror("connection_t: read");
+			res.resize(i);
+			shutdown(_socket, SHUT_RDWR);
+			break;
 		}
 		i += len;
 	}

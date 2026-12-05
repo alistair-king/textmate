@@ -194,6 +194,15 @@ void test_scopes ()
 	// OAK_ASSERT_EQ(to_s(buf.scope( 6).right), "test");
 }
 
+// A combining mark can start the text: nothing before it to attach to.
+void test_combining_mark_at_start ()
+{
+	ng::buffer_t buf("\u0301abc");
+	OAK_ASSERT_EQ(buf.sanitize_index(0), 0);
+	OAK_ASSERT_EQ(buf.sanitize_index(2), 2);
+	OAK_ASSERT_EQ(buf[0], "\u0301");
+}
+
 void test_sanitize_index ()
 {
 	OAK_ASSERT_EQ(ng::buffer_t("c̄̌𠻵").sanitize_index( 0),  0);

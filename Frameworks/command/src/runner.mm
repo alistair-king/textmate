@@ -279,9 +279,14 @@ namespace command
 			__block bool shouldWait = true;
 			CFRunLoopRef runLoop = CFRunLoopGetCurrent();
 
+			// Stopped from a block the run loop itself runs: a CFRunLoopStop() from another
+			// thread between the check below and CFRunLoopRun() was lost, waiting forever.
 			dispatch_group_notify(_dispatch_group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-				shouldWait = false;
-				CFRunLoopStop(runLoop);
+				CFRunLoopPerformBlock(runLoop, kCFRunLoopCommonModes, ^{
+					shouldWait = false;
+					CFRunLoopStop(runLoop);
+				});
+				CFRunLoopWakeUp(runLoop);
 			});
 
 			while(shouldWait)

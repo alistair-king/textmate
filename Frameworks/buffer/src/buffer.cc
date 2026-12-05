@@ -64,10 +64,10 @@ namespace ng
 	{
 		if(size() <= i)
 			return size();
-		while(utf8::multibyte<char>::partial(at(i)) && !utf8::multibyte<char>::is_start(at(i)))
+		while(i > 0 && utf8::multibyte<char>::partial(at(i)) && !utf8::multibyte<char>::is_start(at(i)))
 			--i;
 		uint32_t codePoint = utf8::to_ch(_storage.substr(i, i + (utf8::multibyte<char>::is_start(at(i)) ? utf8::multibyte<char>::length(at(i)) : 1)));
-		return is_non_base(codePoint) ? sanitize_index(i-1) : i;
+		return is_non_base(codePoint) && i > 0 ? sanitize_index(i-1) : i; // a combining mark may also start the text
 	}
 
 	std::string buffer_t::operator[] (size_t i) const
@@ -87,9 +87,8 @@ namespace ng
 			else	break;
 		}
 
-		while(is_non_base(ch))
+		while(is_non_base(ch) && from > 0) // a combining mark may also start the text
 		{
-			ASSERT(from);
 			size_t len;
 			ch = code_point(--from, len);
 			totalLen += len;
@@ -235,7 +234,7 @@ namespace ng
 		{
 			if(i && _spelling->misspelled_at(i-1))
 				left.push_scope("dyn.misspelled");
-			if(i+i < size() && _spelling->misspelled_at(i))
+			if(i < size() && _spelling->misspelled_at(i))
 				right.push_scope("dyn.misspelled");
 		}
 

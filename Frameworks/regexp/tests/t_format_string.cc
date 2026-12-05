@@ -91,3 +91,12 @@ void test_implicit_variables ()
 	OAK_ASSERT_EQ(replace("==",  "(=+)", "${1/=(=)?(=)?/${2:?2:${1:?1:0}}/}"), "1");
 	OAK_ASSERT_EQ(replace("===", "(=+)", "${1/=(=)?(=)?/${2:?2:${1:?1:0}}/}"), "2");
 }
+
+// An empty match moves on a whole character: a byte inside é would match
+// again and split it into invalid UTF-8.
+void test_empty_matches_keep_characters_whole ()
+{
+	using format_string::replace;
+	OAK_ASSERT_EQ(replace("é", "x*", "-"), "-é-");
+	OAK_ASSERT_EQ(replace("a\U0001F600", "(?=.)", "-"), "-a-\U0001F600");
+}

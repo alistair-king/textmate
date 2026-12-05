@@ -158,9 +158,7 @@
 
 		AUTO_REFRESH;
 		size_t caret = documentView->ranges().last().last.index;
-		NSUInteger deleteCount = _lspInitialPrefixLength;
-		size_t from = caret - deleteCount;
-		documentView->set_ranges(ng::range_t(from, caret));
+		documentView->set_ranges(ng::range_t([self completionWordStartAtCaret:caret], caret));
 
 		if(item.isSnippet)
 		{
@@ -179,6 +177,19 @@
 	[_lspCompletionPopup showIn:self at:[self caretPointForCompletionPopup] items:items];
 }
 
+// Where the word a completion replaces starts: scanned when it is accepted, as
+// typing, Backspace, and responses arriving late make lengths kept since the
+// request wrong (deleting too much, or past the start of the line).
+- (size_t)completionWordStartAtCaret:(size_t)caret
+{
+	size_t const bol = documentView->begin(documentView->convert(caret).line);
+	std::string const line = documentView->substr(bol, caret);
+	size_t start = line.size();
+	while(start > 0 && (isalnum((unsigned char)line[start-1]) || line[start-1] == '_'))
+		--start;
+	return bol + start;
+}
+
 - (void)completionPopup:(OakCompletionPopup*)popup didSelectItem:(OakCompletionItem*)item
 {
 	if(!documentView)
@@ -195,9 +206,7 @@
 	}
 
 	size_t caret = documentView->ranges().last().last.index;
-	NSUInteger deleteCount = _lspInitialPrefixLength + _lspFilterPrefix.length;
-	size_t from = caret - deleteCount;
-	documentView->set_ranges(ng::range_t(from, caret));
+	documentView->set_ranges(ng::range_t([self completionWordStartAtCaret:caret], caret));
 
 	if(item.isSnippet)
 	{

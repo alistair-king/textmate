@@ -101,3 +101,27 @@ void test_gutter_diff_integration_clean_buffer_no_marks ()
 	result_t r = await_compute(jail.path(), "file.txt", "a\nb\nc\n");
 	OAK_ASSERT(r.empty());
 }
+
+// The buffer has LF line endings: a file stored with CRLF is unchanged, not all modified.
+void test_gutter_diff_integration_crlf_file_unchanged ()
+{
+	static std::string const git = scm::find_executable("git", "TM_GIT");
+	if(git == NULL_STR)
+		return;
+
+	test::jail_t jail;
+	bootstrap_repo(jail, git, "file.txt", "a\r\nb\r\n");
+	invalidate_repo(jail.path());
+
+	OAK_ASSERT(await_compute(jail.path(), "file.txt", "a\nb\n").empty());
+	OAK_ASSERT_EQ(await_compute(jail.path(), "file.txt", "a\nB\n").size(), 1);
+}
+
+// A root that is not a git work tree (e.g. an svn checkout) shows no marks,
+// rather than every line added for want of a HEAD version.
+void test_gutter_diff_integration_no_marks_outside_git ()
+{
+	test::jail_t jail;
+	invalidate_repo(jail.path());
+	OAK_ASSERT(await_compute(jail.path(), "file.txt", "x\ny\n").empty());
+}

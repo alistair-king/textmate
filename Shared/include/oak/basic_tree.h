@@ -194,12 +194,11 @@ namespace oak
 			basic_tree_t* _tree;
 		};
 
-		typedef std::reverse_iterator<iterator> reverse_iterator;
-
+		// No reverse iterators: an iterator returns a reference into itself, which
+		// std::reverse_iterator would take from a temporary copy (dangling). Walk
+		// backwards with -- instead.
 		iterator begin ()                    { node_t* res = _root; while(!res->_left->is_null()) res = res->_left; return iterator(res, this); }
 		iterator end ()                      { return iterator(node_t::null_ptr(), this); }
-		reverse_iterator rbegin ()           { return reverse_iterator(end()); }
-		reverse_iterator rend ()             { return reverse_iterator(begin()); }
 
 		_KeyT const& aggregated () const     { return _root->key_offset(); }
 

@@ -68,9 +68,14 @@ void test_basic_tree_delta ()
 		buf.insert(buf.size(), buffer.substr(it.offset.buffer_size, it.key.buffer_size));
 	OAK_ASSERT_EQ(buf, buffer);
 
+	// Not std::reverse_iterator: the tree's iterator returns a reference into itself,
+	// which dangles once reverse_iterator's temporary copy of it is gone.
 	buf = "";
-	riterate(it, tree)
+	for(auto it = tree.end(); it != tree.begin(); )
+	{
+		--it;
 		buf.insert(0, buffer.substr(it->offset.buffer_size, it->key.buffer_size));
+	}
 	OAK_ASSERT_EQ(buf, buffer);
 
 	// test secondary key
