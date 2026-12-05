@@ -130,6 +130,10 @@ set_source_files_properties(${_about_js} PROPERTIES
   MACOSX_PACKAGE_LOCATION "Resources/About/js")
 
 if(BUILD_TESTING)
+  # The rmate server's limits for TCP clients and malformed data lengths.
+  add_executable(rmate-access tests/rmate_access.mm)
+  add_test(NAME rmate-access COMMAND rmate-access)
+
   find_program(TEXTMATE_TEST_GIT_EXECUTABLE git)
   if(TEXTMATE_TEST_GIT_EXECUTABLE)
     add_executable(command-palette-projects tests/command_palette_projects.mm src/CommandPaletteProjects.mm)

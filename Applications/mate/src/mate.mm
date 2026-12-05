@@ -1,3 +1,4 @@
+#include "peer.h"
 #include <authorization/constants.h>
 #include <authorization/authorization.h>
 #include <oak/oak.h>
@@ -426,10 +427,10 @@ int main (int argc, char const* argv[])
 
 	// /tmp is shared: another user could have created the socket first. Send no
 	// paths, file contents, or authorization to anyone but TextMate run by us.
-	uid_t peerUID;
-	gid_t peerGID;
-	if(getpeereid(fd, &peerUID, &peerGID) == -1 || peerUID != server_uid())
+	if(!peer_is_user(fd, server_uid()))
 	{
+		uid_t peerUID;
+		gid_t peerGID;
 		fprintf(stderr, "mate: %s is not TextMate’s socket for this user (it belongs to user %d); quit TextMate, remove it, and try again.\n", socket_path(), getpeereid(fd, &peerUID, &peerGID) == -1 ? -1 : (int)peerUID);
 		exit(EX_NOPERM);
 	}

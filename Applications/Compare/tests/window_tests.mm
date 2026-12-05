@@ -27,6 +27,7 @@
 
 @interface CompareWindowController (Testing)
 - (NSOutlineView*)outlineViewForLeftSide:(BOOL)left;
+- (NSString*)relativePathForEventPath:(NSString*)path left:(BOOL*)left;
 - (void)setFilter:(NSInteger)filter;
 - (IBAction)expandAllFolders:(id)sender;
 - (IBAction)editInTextMate:(id)sender;
@@ -1359,6 +1360,30 @@ static void TestUnsavedCopies (compare_fixture_t const& fixture)
 
 // Started on two files (named differently): just their comparison, which
 // copies changes, undoes them and follows edits to those two files only.
+// File events are credited to the root holding them; with one root inside the
+// other (a worktree under its repository), to the inner one.
+static void TestEventPathsForNestedRoots ()
+{
+	NSString* base = [CompareTemporaryDirectory() stringByAppendingPathComponent:[@"compare-nested-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	NSString* repository = [base stringByAppendingPathComponent:@"repo"];
+	NSString* worktree   = [repository stringByAppendingPathComponent:@".worktrees/feature"];
+	[NSFileManager.defaultManager createDirectoryAtPath:worktree withIntermediateDirectories:YES attributes:nil error:nil];
+
+	CompareWindowController* controller = [[CompareWindowController alloc] initWithLeftPath:repository rightPath:worktree focus:nil];
+	BOOL left = NO;
+	NSString* relative = [controller relativePathForEventPath:[worktree stringByAppendingPathComponent:@"src/x.c"] left:&left];
+	CHECK(!left && [relative isEqualToString:@"src/x.c"]);
+	relative = [controller relativePathForEventPath:[repository stringByAppendingPathComponent:@"src/x.c"] left:&left];
+	CHECK(left && [relative isEqualToString:@"src/x.c"]);
+	relative = [controller relativePathForEventPath:worktree left:&left];
+	CHECK(!left && [relative isEqualToString:@""]);
+	CHECK([controller relativePathForEventPath:[base stringByAppendingPathComponent:@"elsewhere"] left:&left] == nil);
+	CHECK([controller relativePathForEventPath:[repository stringByAppendingString:@"2/x.c"] left:&left] == nil); // a sibling sharing the prefix
+
+	[controller close];
+	[NSFileManager.defaultManager removeItemAtPath:base error:nil];
+}
+
 static void TestFilePair ()
 {
 	NSString* base = [CompareTemporaryDirectory() stringByAppendingPathComponent:[@"compare-files-" stringByAppendingString:NSUUID.UUID.UUIDString]];
@@ -2085,6 +2110,7 @@ int main (int argc, char const* argv[])
 			if(!redo.error)
 				TestRedoAfterSwap(redo);
 		}
+		TestEventPathsForNestedRoots();
 		TestFilePair();
 		TestScrollToDistantChange();
 		TestStripFollowsRows();

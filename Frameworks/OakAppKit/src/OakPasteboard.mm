@@ -1,3 +1,4 @@
+#import "OakSQLiteTimestamp.h"
 #import "OakPasteboard.h"
 #import "OakPasteboardSelector.h"
 #import <crash/info.h>
@@ -751,15 +752,7 @@ namespace
 	{
 		NSUInteger count = [row[@"count"] integerValue];
 
-		// Compared as text with SQLite's CURRENT_TIMESTAMP: Gregorian calendar-year
-		// digits whatever the user's calendar. YYYY (week-based year) gave next year
-		// in late December days, so every entry looked old and history was pruned.
-		NSDateFormatter* dateFormatter = [[NSDateFormatter alloc] init];
-		dateFormatter.locale     = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-		dateFormatter.calendar   = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
-		dateFormatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
-		dateFormatter.timeZone   = [NSTimeZone timeZoneForSecondsFromGMT:0];
-		NSString* keepUntil = [NSString stringWithFormat:@"\"%@\"", [dateFormatter stringFromDate:[NSDate dateWithTimeIntervalSinceNow:-daysToKeep*24*60*60]]];
+		NSString* keepUntil = [NSString stringWithFormat:@"\"%@\"", OakSQLiteTimestamp([NSDate dateWithTimeIntervalSinceNow:-daysToKeep*24*60*60])];
 
 		if(keepAtLeast && keepAtLeast <= count)
 		{

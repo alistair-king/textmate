@@ -1,3 +1,4 @@
+#include "RMateAccess.h"
 #include <oak/oak.h>
 #include <text/parse.h>
 #include <text/hexdump.h>
@@ -463,7 +464,7 @@ struct socket_observer_t
 
 					if(key == "data")
 					{
-						bytesLeft = std::max<ssize_t>(strtol(value.c_str(), NULL, 10), 0); // a negative length is malformed: no data
+						bytesLeft = rmate::data_length(value);
 						size_t dataLen = std::min((ssize_t)line.size(), bytesLeft);
 						records.back().accept_data(line.data(), line.data() + dataLen);
 						line.erase(line.begin(), line.begin() + dataLen);
@@ -510,10 +511,7 @@ struct socket_observer_t
 		{
 			std::map<std::string, std::string>& args = record.arguments;
 			if(!local)
-			{
-				for(char const* key : { "path", "uuid", "authorization" })
-					args.erase(key);
-			}
+				rmate::restrict_to_sent_data(args);
 			bool wait             = args["wait"] == "yes";
 			bool writeBackOnSave  = args["data-on-save"] == "yes";
 			bool writeBackOnClose = args["data-on-close"] == "yes";
