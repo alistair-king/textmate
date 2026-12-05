@@ -4,6 +4,8 @@
 #include <text/format.h>
 #include <oak/datatypes.h>
 #include <crash/info.h>
+#include <sys/wait.h>
+#include <atomic>
 
 namespace io
 {
@@ -120,7 +122,13 @@ namespace io
 			exhaust_fd(process.err, &error);
 		});
 
+		// Set once the process has exited but before it is reaped: until then its pid
+		// cannot be reused, so the timeout below never signals another process.
+		auto exited = std::make_shared<std::atomic<bool>>(false);
 		dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+			siginfo_t info;
+			waitid(P_PID, process.pid, &info, WEXITED|WNOWAIT);
+			*exited = true;
 			int status = 0;
 			if(waitpid(process.pid, &status, 0) != process.pid)
 				perror("io::vexec: waitpid");
@@ -132,13 +140,17 @@ namespace io
 				success = true;
 		});
 
-		static int64_t const kTimeoutNs = 10LL * NSEC_PER_SEC;
+		// Long enough for git status in a large repository or on a slow disk (SCM
+		// badges), short enough that a hung helper does not hold its caller forever.
+		static int64_t const kTimeoutNs = 60LL * NSEC_PER_SEC;
 		if(dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, kTimeoutNs)))
 		{
-			os_log_error(OS_LOG_DEFAULT, "io::exec timed out after 10s: '%{public}s'", text::join(command, " ").c_str());
-			kill(process.pid, SIGTERM);
+			os_log_error(OS_LOG_DEFAULT, "io::exec timed out after 60s: '%{public}s'", text::join(command, " ").c_str());
+			if(!*exited)
+				kill(process.pid, SIGTERM);
 			dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC));
-			kill(process.pid, SIGKILL);
+			if(!*exited)
+				kill(process.pid, SIGKILL);
 			dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC));
 		}
 		dispatch_release(group);

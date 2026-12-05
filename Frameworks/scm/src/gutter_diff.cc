@@ -11,6 +11,7 @@
 
 #include <io/io.h>
 #include <oak/oak.h>
+#include <text/utf8.h>
 #include "drivers/api.h"
 
 namespace scm { namespace gutter_diff {
@@ -201,6 +202,7 @@ namespace scm { namespace gutter_diff {
 		{
 			std::string bytes;
 			bool tracked = false;
+			bool comparable = true; // false: show no marks (not a git work tree, or not UTF-8 text)
 		};
 
 		std::mutex&                                                          cache_mutex ()
@@ -231,19 +233,30 @@ namespace scm { namespace gutter_diff {
 		{
 			static std::string const git = scm::find_executable("git", "TM_GIT");
 			blob_entry_t e;
-			if(git == NULL_STR)
+			// root_for_path() also finds svn, hg, and p4 roots: compared with nothing
+			// from git, every line would show as added. (.git is a file in a worktree.)
+			if(git == NULL_STR || !path::exists(path::join(root, ".git")))
+			{
+				e.comparable = false;
 				return e;
-
-			std::map<std::string, std::string> env = oak::basic_environment();
-			env["GIT_WORK_TREE"] = root;
-			env["GIT_DIR"]       = path::join(root, ".git");
+			}
 
 			std::string spec = "HEAD:" + rel;
-			std::string out  = io::exec(env, git, "show", spec.c_str(), nullptr);
+			std::string out  = io::exec(oak::basic_environment(), git, "-C", root.c_str(), "show", spec.c_str(), nullptr);
 			if(out != NULL_STR)
 			{
-				e.bytes   = out;
-				e.tracked = true;
+				// The buffer has LF line endings and UTF-8 text: compare the stored file
+				// likewise, or every line of a CRLF or e.g. Latin-1 file shows as changed.
+				std::string lf;
+				lf.reserve(out.size());
+				for(size_t i = 0; i < out.size(); ++i)
+				{
+					if(out[i] != '\r' || i + 1 == out.size() || out[i + 1] != '\n')
+						lf += out[i];
+				}
+				e.bytes      = lf;
+				e.tracked    = true;
+				e.comparable = utf8::is_valid(e.bytes.begin(), e.bytes.end());
 			}
 			return e;
 		}
@@ -298,7 +311,7 @@ namespace scm { namespace gutter_diff {
 				cache()[key] = entry;
 			}
 
-			result_t result = diff_bytes(entry.bytes, current_text);
+			result_t result = entry.comparable ? diff_bytes(entry.bytes, current_text) : result_t();
 
 			dispatch_async(dispatch_get_main_queue(), ^{
 				block_completion(result);
