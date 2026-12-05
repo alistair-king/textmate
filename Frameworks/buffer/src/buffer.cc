@@ -185,6 +185,9 @@ namespace ng
 	{
 		if(_grammar)
 			_grammar->remove_callback(&_grammar_callback);
+		// Discard a parse still running: its state holds rules of the old grammar.
+		_parser_reference.reset();
+		_parser_running = false;
 		_grammar.reset();
 		_scopes.clear();
 		_parser_states.clear();

@@ -62,6 +62,8 @@ namespace parse
 		oak::callbacks_t<callback_t> _callbacks;
 		rule_ptr _rule;
 		std::map<std::string, rule_ptr> _grammars;
+		// Rules replaced by set_item(): a parse already queued holds raw pointers into them.
+		std::vector<rule_ptr> _retired;
 		std::mutex _mutex;
 	};
 

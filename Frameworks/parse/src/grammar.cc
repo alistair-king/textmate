@@ -261,23 +261,32 @@ namespace parse
 	void grammar_t::set_item (bundles::item_ptr const& item)
 	{
 		ASSERT(item);
-		_grammars.clear();
-
-		_item  = item;
-		_plist = item->plist();
-		_rule  = add_grammar(item->value_for_field(bundles::kFieldGrammarScope), _plist);
-
-		if(!_rule)
 		{
-			os_log_error(OS_LOG_DEFAULT, "Grammar missing for ‘%{public}s’", _item->name().c_str());
-			_rule = std::make_shared<rule_t>();
+			// Background parsing walks the rules holding this lock, and a parse queued
+			// before the change still starts from a state in the old rules (its result
+			// is discarded): keep those alive rather than free them under it.
+			std::lock_guard<std::mutex> lock(_mutex);
+			if(_rule)
+				_retired.push_back(_rule);
+			for(auto const& pair : _grammars)
+				_retired.push_back(pair.second);
+			_grammars.clear();
+
+			_item  = item;
+			_plist = item->plist();
+			_rule  = add_grammar(item->value_for_field(bundles::kFieldGrammarScope), _plist);
+
+			if(!_rule)
+			{
+				os_log_error(OS_LOG_DEFAULT, "Grammar missing for ‘%{public}s’", _item->name().c_str());
+				_rule = std::make_shared<rule_t>();
+			}
+
+			auto const grammars = injection_grammars();
+			_rule->injections.insert(_rule->injections.end(), grammars.begin(), grammars.end());
+			_rule->is_root = true;
 		}
-
-		auto const grammars = injection_grammars();
-		_rule->injections.insert(_rule->injections.end(), grammars.begin(), grammars.end());
-		_rule->is_root = true;
-
-		_callbacks(&callback_t::grammar_did_change);
+		_callbacks(&callback_t::grammar_did_change); // unlocked: a callback may parse
 	}
 
 	oak::uuid_t const& grammar_t::uuid () const
