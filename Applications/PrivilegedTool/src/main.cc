@@ -170,6 +170,8 @@ int main (int argc, char const* argv[])
 		return uninstall_tool();
 
 	int fd = server ? setup_socket() : launchd_sockets();
+	if(fd < 0) // not started by launchd with its socket: select() on -1 would spin
+		return EX_UNAVAILABLE;
 
 	while(running)
 	{
@@ -185,6 +187,11 @@ int main (int argc, char const* argv[])
 			char dummy[256];
 			socklen_t len = sizeof(dummy);
 			int newFd = accept(fd, (sockaddr*)&dummy[0], &len);
+			if(newFd == -1)
+				continue;
+			// One connection at a time: a client that stops sending must not hold the helper.
+			struct timeval const timeout = { 30, 0 };
+			setsockopt(newFd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 			// if(fork() == 0)
 			{
 				handle_connection(newFd);

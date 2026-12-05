@@ -9,13 +9,17 @@
 
 static char const* const AppVersion = TEXTMATE_VERSION_STRING;
 
+// The user whose TextMate we talk to: ours, or under sudo the invoking user's.
+static uid_t server_uid ()
+{
+	if(char const* sudoUID = getenv("SUDO_UID"))
+		return (uid_t)atoi(sudoUID);
+	return getuid();
+}
+
 static char const* socket_path ()
 {
-	int uid = getuid();
-	if(getenv("SUDO_UID"))
-		uid = atoi(getenv("SUDO_UID"));
-
-	static std::string const str = text::format("/tmp/textmate-%d.sock", uid);
+	static std::string const str = text::format("/tmp/textmate-%d.sock", (int)server_uid());
 	return str.c_str();
 }
 
@@ -418,6 +422,16 @@ int main (int argc, char const* argv[])
 	{
 		perror("unable to bind to socket");
 		exit(EX_IOERR);
+	}
+
+	// /tmp is shared: another user could have created the socket first. Send no
+	// paths, file contents, or authorization to anyone but TextMate run by us.
+	uid_t peerUID;
+	gid_t peerGID;
+	if(getpeereid(fd, &peerUID, &peerGID) == -1 || peerUID != server_uid())
+	{
+		fprintf(stderr, "mate: %s is not TextMate’s socket for this user (it belongs to user %d); quit TextMate, remove it, and try again.\n", socket_path(), getpeereid(fd, &peerUID, &peerGID) == -1 ? -1 : (int)peerUID);
+		exit(EX_NOPERM);
 	}
 
 	char buf[1024];
