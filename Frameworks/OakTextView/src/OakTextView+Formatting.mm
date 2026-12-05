@@ -61,8 +61,9 @@ static NSString* runCustomFormatter (std::string const& command, NSString* input
 
 	dispatch_group_async(group, bgQueue, ^{
 		NSData* inputData = [inputText dataUsingEncoding:NSUTF8StringEncoding];
-		[stdinPipe.fileHandleForWriting writeData:inputData];
-		[stdinPipe.fileHandleForWriting closeFile];
+		// A formatter may exit without reading all of it: its exit status reports that, not the write.
+		[stdinPipe.fileHandleForWriting writeData:inputData error:nil];
+		[stdinPipe.fileHandleForWriting closeAndReturnError:nil];
 	});
 
 	dispatch_group_async(group, bgQueue, ^{

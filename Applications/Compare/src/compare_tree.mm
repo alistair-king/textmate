@@ -1,5 +1,6 @@
 #import "compare_tree.h"
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -100,10 +101,12 @@ static NSData* GitOutput (NSString* git, NSString* directory, NSArray<NSString*>
 		if(inputPipe)
 		{
 			// Written from another queue so a full pipe cannot block the wait below.
+			// git may exit without reading it all (e.g. not a work tree): no SIGPIPE, no exception.
 			NSFileHandle* writer = inputPipe.fileHandleForWriting;
+			fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1);
 			dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-				@try { [writer writeData:input]; } @catch(NSException*) { }
-				[writer closeFile];
+				[writer writeData:input error:nil];
+				[writer closeAndReturnError:nil];
 			});
 		}
 		BOOL stopped = NO;

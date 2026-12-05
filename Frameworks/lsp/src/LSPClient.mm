@@ -326,11 +326,10 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 	NSMutableData* data = [NSMutableData dataWithBytes:header.UTF8String length:strlen(header.UTF8String)];
 	[data appendBytes:body.c_str() length:body.size()];
 
-	@try {
-		[_stdinPipe.fileHandleForWriting writeData:data];
-	} @catch(NSException* e) {
-		[self postLog:[NSString stringWithFormat:@"Write failed: %@", e.reason] source:@"error"];
-	}
+	// The server may exit after the isRunning check; writeData: would raise.
+	NSError* error;
+	if(![_stdinPipe.fileHandleForWriting writeData:data error:&error])
+		[self postLog:[NSString stringWithFormat:@"Write failed: %@", error.localizedDescription] source:@"error"];
 }
 
 - (void)sendRequest:(NSString*)method params:(json)params
