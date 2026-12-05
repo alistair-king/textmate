@@ -144,7 +144,45 @@ static BOOL UserAllowsFormatCommand (std::string const& command)
 	return allowed;
 }
 
+// The span of `before` that differs from `after`, on character boundaries,
+// with its replacement: what is unchanged at either end is kept.
+static std::pair<std::pair<size_t, size_t>, std::string> ChangedSpan (std::string const& before, std::string const& after)
+{
+	size_t prefix = 0;
+	while(prefix < before.size() && prefix < after.size() && before[prefix] == after[prefix])
+		++prefix;
+	while(prefix > 0 && prefix < before.size() && (before[prefix] & 0xC0) == 0x80) // inside a multibyte character
+		--prefix;
+
+	size_t suffix = 0;
+	while(suffix < before.size() - prefix && suffix < after.size() - prefix && before[before.size() - 1 - suffix] == after[after.size() - 1 - suffix])
+		++suffix;
+	while(suffix > 0 && (before[before.size() - suffix] & 0xC0) == 0x80)
+		--suffix;
+
+	return { { prefix, before.size() - suffix }, after.substr(prefix, after.size() - prefix - suffix) };
+}
+
 @implementation OakTextView (Formatting)
+
+// One replacement of the whole buffer would drop every bookmark and mark in it
+// but one: replace only what the formatter changed, and keep the caret on the
+// same text where it can.
+- (void)replaceTextChangedByFormatter:(std::string const&)output
+{
+	std::string const before = documentView->substr();
+	auto const [span, text] = ChangedSpan(before, output);
+	size_t const caret = documentView->ranges().last().last.index;
+
+	documentView->perform_replacements({ { span, text } });
+
+	size_t newCaret = caret;
+	if(caret >= span.second)
+		newCaret = caret - (span.second - span.first) + text.size(); // after the change: same text
+	else if(caret > span.first)
+		newCaret = std::min(caret, span.first + text.size()); // inside it: best effort
+	documentView->set_ranges(ng::range_t(documentView->sanitize_index(std::min(newCaret, documentView->size()))));
+}
 
 - (void)performFormatOnSave
 {
@@ -187,14 +225,8 @@ static BOOL UserAllowsFormatCommand (std::string const& command)
 
 			if(output && ![output isEqualToString:inputText])
 			{
-				size_t caretOffset = documentView->ranges().last().last.index;
-				size_t newLength = to_s(output).size();
-
 				AUTO_REFRESH;
-				std::multimap<std::pair<size_t, size_t>, std::string> replacements;
-				replacements.emplace(std::make_pair((size_t)0, documentView->size()), to_s(output));
-				documentView->perform_replacements(replacements);
-				documentView->set_ranges(ng::range_t(std::min(caretOffset, newLength)));
+				[self replaceTextChangedByFormatter:to_s(output)];
 				_lastFormatterError = nil;
 			}
 			else if(error)
@@ -293,14 +325,8 @@ static BOOL UserAllowsFormatCommand (std::string const& command)
 #ifndef NDEBUG
 		NSLog(@"[Formatter] Applied changes");
 #endif
-		size_t caretOffset = documentView->ranges().last().last.index;
-		size_t newLength = to_s(output).size();
-
 		AUTO_REFRESH;
-		std::multimap<std::pair<size_t, size_t>, std::string> replacements;
-		replacements.emplace(std::make_pair((size_t)0, documentView->size()), to_s(output));
-		documentView->perform_replacements(replacements);
-		documentView->set_ranges(ng::range_t(std::min(caretOffset, newLength)));
+		[self replaceTextChangedByFormatter:to_s(output)];
 	}
 	else if(error)
 	{

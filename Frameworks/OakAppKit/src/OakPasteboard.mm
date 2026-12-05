@@ -200,8 +200,8 @@ static NSArray* RunSQLStatement (sqlite3* db, char const* query, std::map<std::s
 	if(NSUInteger historyId = self.historyId)
 	{
 		char const* query = nullptr;
-		if(_flagged)
-				query = "INSERT INTO flags (id) VALUES (:historyId);";
+		if(_flagged) // once: flagging a selection that includes a flagged entry flags it again
+				query = "INSERT INTO flags (id) SELECT :historyId WHERE NOT EXISTS (SELECT 1 FROM flags WHERE id = :historyId);";
 		else	query = "DELETE FROM flags WHERE id = :historyId;";
 		RunSQLStatement(OakPasteboard.SQLDatabase, query, { { ":historyId", @(historyId) } });
 	}
@@ -400,6 +400,8 @@ namespace
 				"   UNIQUE (key)"
 				");"
 				"CREATE INDEX IF NOT EXISTS 'idx_flags_id' ON 'flags' ('id');"
+				// Earlier versions could flag an entry twice, which duplicated its text.
+				"DELETE FROM flags WHERE rowid NOT IN (SELECT MIN(rowid) FROM flags GROUP BY id);"
 				"CREATE INDEX IF NOT EXISTS 'idx_groups_history_id' ON 'groups' ('history_id');"
 				"CREATE INDEX IF NOT EXISTS 'idx_groups_string_id' ON 'groups' ('string_id');"
 				"CREATE INDEX IF NOT EXISTS 'idx_history_clipboard_id' ON 'history' ('clipboard_id');"
@@ -740,8 +742,13 @@ namespace
 	{
 		NSUInteger count = [row[@"count"] integerValue];
 
+		// Compared as text with SQLite's CURRENT_TIMESTAMP: Gregorian calendar-year
+		// digits whatever the user's calendar. YYYY (week-based year) gave next year
+		// in late December days, so every entry looked old and history was pruned.
 		NSDateFormatter* dateFormatter = [[NSDateFormatter alloc] init];
-		dateFormatter.dateFormat = @"YYYY-MM-dd HH:mm:ss";
+		dateFormatter.locale     = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+		dateFormatter.calendar   = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+		dateFormatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
 		dateFormatter.timeZone   = [NSTimeZone timeZoneForSecondsFromGMT:0];
 		NSString* keepUntil = [NSString stringWithFormat:@"\"%@\"", [dateFormatter stringFromDate:[NSDate dateWithTimeIntervalSinceNow:-daysToKeep*24*60*60]]];
 
