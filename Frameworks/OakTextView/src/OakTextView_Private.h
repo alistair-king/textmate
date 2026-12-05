@@ -422,6 +422,7 @@ struct diagnostic_banner_t
 @interface OakTextView (Copilot)
 - (void)scheduleCopilotGhostText;
 - (void)clearGhostText;
+- (void)cancelCopilotGhostTextRequest;
 - (BOOL)hasGhostText;
 - (CGFloat)ghostTextExtraHeight;
 - (void)acceptGhostText;

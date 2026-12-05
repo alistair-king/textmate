@@ -110,6 +110,20 @@ static NSArray<NSString*>* const kDefaultExcludes = @[
 	NSMutableDictionary<NSString*, NSValue*>* result = [NSMutableDictionary new];
 	NSFileManager* fm = [NSFileManager defaultManager];
 
+	// Excludes are applied below while descending, but FSEvents also asks to rescan
+	// folders inside an excluded one (node_modules/x during npm install): check the
+	// folder and its parents up to the root first.
+	NSString* rootPrefix = [_rootDirectory hasSuffix:@"/"] ? _rootDirectory : [_rootDirectory stringByAppendingString:@"/"];
+	for(NSString* folder = directory; rootPrefix && [folder hasPrefix:rootPrefix]; )
+	{
+		if([self shouldExcludeDirectory:[NSURL fileURLWithPath:folder]])
+			return result;
+		NSString* parent = folder.stringByDeletingLastPathComponent;
+		if([parent isEqualToString:folder]) // "/" is its own parent: a workspace at / would loop forever
+			break;
+		folder = parent;
+	}
+
 	NSDirectoryEnumerator* enumerator = [fm enumeratorAtURL:[NSURL fileURLWithPath:directory]
 		includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey]
 		options:0

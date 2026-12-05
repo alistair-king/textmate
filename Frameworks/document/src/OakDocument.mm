@@ -1333,7 +1333,7 @@ static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 	size_t bufSize = _buffer->size();
 
 	// Search from cursor+1 to end
-	auto marks = _buffer->get_marks(curIndex + 1, bufSize);
+	auto marks = curIndex < bufSize ? _buffer->get_marks(curIndex + 1, bufSize) : decltype(_buffer->get_marks(0, 0))(); // at the end: nothing after
 	for(auto const& pair : marks)
 	{
 		if(typeSet.count(pair.second.first))
@@ -1384,7 +1384,7 @@ static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 		return result;
 
 	// Wrap: search after cursor to end, take the last match
-	auto marks = _buffer->get_marks(curIndex + 1, bufSize);
+	auto marks = curIndex < bufSize ? _buffer->get_marks(curIndex + 1, bufSize) : decltype(_buffer->get_marks(0, 0))(); // at the end: nothing after
 	for(auto it = marks.rbegin(); it != marks.rend(); ++it)
 	{
 		if(typeSet.count(it->second.first))

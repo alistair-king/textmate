@@ -36,7 +36,8 @@
 
 	ng::range_t wordRange = ng::extend(*documentView, index, kSelectionExtendToWord).last();
 	std::string word = documentView->substr(wordRange.min().index, wordRange.max().index);
-	NSString* cacheKey = to_ns(word);
+	// The word alone is not enough: other symbols share names (an x in each function).
+	NSString* cacheKey = word.empty() ? @"" : [NSString stringWithFormat:@"%zu:%zu:%@", documentView->revision(), wordRange.min().index, to_ns(word)];
 
 	if(_lspHoverCache && cacheKey.length > 0)
 	{

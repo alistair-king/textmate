@@ -918,6 +918,11 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 
 	for(NSUUID* docId in docIdsToRemove)
 	{
+		// The crashed server's diagnostics no longer describe the text: clear the
+		// cache and the gutter marks, which would otherwise stay indefinitely.
+		if(NSString* path = [OakDocument documentWithIdentifier:docId].path)
+			[self lspClient:client didReceiveDiagnostics:@[] forDocumentURI:[NSURL fileURLWithPath:path].absoluteString];
+
 		[_changeTimers[docId] invalidate];
 		[_changeTimers removeObjectForKey:docId];
 		[_documentClients removeObjectForKey:docId];
