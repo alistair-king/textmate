@@ -20,7 +20,9 @@ namespace osx
 	private:
 		struct helper_t
 		{
-			helper_t (std::string const& hex) : _valid(false)
+			// From a client's external form. If it does not import, rights are denied:
+			// never checked against a new authorization of this (e.g. root) process.
+			helper_t (std::string const& hex) : _valid(false), _external(true)
 			{
 				std::vector<char> v;
 				for(size_t i = 0; i+1 < hex.size() && isxdigit(hex[i]) && isxdigit(hex[i+1]); i += 2)
@@ -34,12 +36,13 @@ namespace osx
 				}
 			}
 
-			helper_t () : _valid(false) { }
+			helper_t () : _valid(false), _external(false) { }
 			~helper_t ()                { if(_valid) AuthorizationFree(_authorization, kAuthorizationFlagDefaults); }
 
 			bool copy_right (std::string const& right, AuthorizationFlags flags)
 			{
-				setup();
+				if(!_external)
+					setup();
 
 				if(!_valid)
 					return false;
@@ -93,6 +96,7 @@ namespace osx
 
 			AuthorizationRef _authorization;
 			bool _valid;
+			bool _external;
 		};
 
 		std::shared_ptr<helper_t> helper;
