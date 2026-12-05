@@ -20,7 +20,7 @@ void OakPlayUISound (OakSoundIdentifier aSound)
 		{ OakSoundDidEndRecordingUISound,      "system/end_record.caf"    }
 	};
 
-	for(auto sound : sounds)
+	for(auto& sound : sounds) // by reference: the sound ID is cached in the table
 	{
 		if(sound.name == aSound)
 		{

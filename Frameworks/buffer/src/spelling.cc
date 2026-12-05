@@ -33,6 +33,16 @@ namespace ng
 
 	void spelling_t::did_parse (buffer_t const* buffer, size_t from, size_t to)
 	{
+		// Disabled (a synchronous repair must not use NSSpellChecker): keep the
+		// misspellings found so far rather than erase them unchecked, and check
+		// this range later. They used to vanish after every wait_for_repair().
+		if(_disabled)
+		{
+			_pendingFrom = std::min(_pendingFrom, from);
+			_pendingTo   = std::max(_pendingTo, to);
+			return;
+		}
+
 		auto first = buffer->_scopes.lower_bound(from);
 		auto last  = buffer->_scopes.upper_bound(to);
 		if(first != buffer->_scopes.begin() && from < first->first)
@@ -72,9 +82,6 @@ namespace ng
 			fromIter = toIter;
 		_misspellings.remove(fromIter, toIter);
 
-		if(_disabled)
-			return;
-
 		size_t revision = buffer->revision();
 		for(auto const& r : ranges)
 		{
@@ -95,6 +102,11 @@ namespace ng
 
 	void spelling_t::replace (buffer_t* buffer, size_t from, size_t to, size_t len)
 	{
+		if(_pendingFrom < _pendingTo) // keep covering the pending text, and the edit
+		{
+			_pendingTo   = std::max(_pendingTo >= to ? _pendingTo - (to - from) + len : _pendingTo, from + len);
+			_pendingFrom = std::min(_pendingFrom, from);
+		}
 		// TODO We need to keep a list of dirty ranges to minimize work done in did_parse — these ranges should be extended to “surrounding words”, e.g. if user inserts space into “sho‸rtcut” we need to re-check “sho” even though it is not included in the changed range.
 		_misspellings.replace(from, to, len);
 	}
@@ -102,6 +114,12 @@ namespace ng
 	std::map<size_t, bool> spelling_t::misspellings (buffer_t const* buffer, size_t from, size_t to) const
 	{
 		ASSERT_LE(from, to);
+		if(_pendingFrom < _pendingTo && !_disabled)
+		{
+			size_t const pendingFrom = std::min(_pendingFrom, buffer->size()), pendingTo = std::min(_pendingTo, buffer->size());
+			_pendingFrom = SIZE_MAX, _pendingTo = 0;
+			const_cast<spelling_t*>(this)->did_parse(buffer, pendingFrom, pendingTo);
+		}
 		std::map<size_t, bool> res;
 		foreach(it, _misspellings.lower_bound(from), _misspellings.lower_bound(to))
 			res[it->first < from ? 0 : it->first - from] = it->second;

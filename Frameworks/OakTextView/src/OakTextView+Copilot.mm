@@ -221,6 +221,11 @@
 - (void)scheduleCopilotGhostText
 {
 	[self clearGhostText];
+	// clearGhostText returns early when nothing is shown: debounce here, so a
+	// keystroke replaces the pending request rather than adding one.
+	[_ghostTextTimer invalidate];
+	_ghostTextTimer = nil;
+	[self cancelCopilotGhostTextRequest];
 
 	if(!documentView)
 		return;

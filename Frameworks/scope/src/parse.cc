@@ -46,9 +46,10 @@ namespace scope
 
 			char const* from = it;
 			do {
-				if(it == last || (!isalnum(*it) && *it != '*' && *it < 0x80))
+				// As unsigned: char is signed here, so a UTF-8 byte (> 0x7F) never matched and isalnum() got a negative value.
+				if(it == last || (!isalnum((unsigned char)*it) && *it != '*' && (unsigned char)*it < 0x80))
 					break;
-				while(it != last && (isalnum(*it) || *it == '_' || *it == '-' || *it == '+' || *it == '*' || *it > 0x7F))
+				while(it != last && (isalnum((unsigned char)*it) || *it == '_' || *it == '-' || *it == '+' || *it == '*' || (unsigned char)*it > 0x7F))
 					++it;
 			} while(parse_char("."));
 			res.atoms.insert(res.atoms.end(), from, it);

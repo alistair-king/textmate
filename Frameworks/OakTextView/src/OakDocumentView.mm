@@ -305,6 +305,11 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 {
 	NSArray* const documentKeys = @[ @"fileType", @"tabSize", @"softTabs" ];
 
+	// The code-action lightbulb belongs to the old document: on the same line number
+	// it would stay, and the new document's line would never be checked.
+	_cursorLine = NSNotFound;
+	_cursorLineHasActions = NO;
+
 	OakDocument* oldDocument = self.document;
 	if(oldDocument)
 	{

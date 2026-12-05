@@ -4,9 +4,17 @@ set -euo pipefail
 # ── Configuration ────────────────────────────────────────────────────
 APP_NAME="TextMate"
 IDENTITY="Developer ID Application"
-NOTARY_TEAM_ID="${NOTARY_TEAM_ID:?Set NOTARY_TEAM_ID env var to your Apple team ID}"
-NOTARY_APPLE_ID="${NOTARY_APPLE_ID:?Set NOTARY_APPLE_ID env var to your Apple ID email}"
-NOTARY_PASSWORD="${NOTARY_PASSWORD:?Set NOTARY_PASSWORD env var (app-specific password from appleid.apple.com)}"
+# Notarization credentials. Prefer a keychain profile (xcrun notarytool
+# store-credentials <name>): a password on notarytool's command line is
+# visible to other local users in ps while it runs.
+if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
+  NOTARY_AUTH=(--keychain-profile "$NOTARY_KEYCHAIN_PROFILE")
+else
+  NOTARY_TEAM_ID="${NOTARY_TEAM_ID:?Set NOTARY_KEYCHAIN_PROFILE, or NOTARY_TEAM_ID to your Apple team ID}"
+  NOTARY_APPLE_ID="${NOTARY_APPLE_ID:?Set NOTARY_KEYCHAIN_PROFILE, or NOTARY_APPLE_ID to your Apple ID email}"
+  NOTARY_PASSWORD="${NOTARY_PASSWORD:?Set NOTARY_KEYCHAIN_PROFILE, or NOTARY_PASSWORD (app-specific password from appleid.apple.com)}"
+  NOTARY_AUTH=(--apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" --password "$NOTARY_PASSWORD")
+fi
 
 GIT_TAG=$(git describe --tags --exact-match 2>/dev/null || true)
 if [ -z "$GIT_TAG" ]; then
@@ -38,11 +46,7 @@ NOTARIZE_ZIP="$BUILD_DIR/$APP_NAME-$VERSION-notarize.zip"
 ditto -c -k --keepParent "$APP_PATH" "$NOTARIZE_ZIP"
 
 echo "==> Submitting for notarization (this may take a few minutes)"
-NOTARY_OUTPUT=$(xcrun notarytool submit "$NOTARIZE_ZIP" \
-  --apple-id "$NOTARY_APPLE_ID" \
-  --team-id "$NOTARY_TEAM_ID" \
-  --password "$NOTARY_PASSWORD" \
-  --wait 2>&1) || true
+NOTARY_OUTPUT=$(xcrun notarytool submit "$NOTARIZE_ZIP" "${NOTARY_AUTH[@]}" --wait 2>&1) || true
 echo "$NOTARY_OUTPUT"
 
 NOTARY_ID=$(echo "$NOTARY_OUTPUT" | grep "  id:" | head -1 | awk '{print $2}')
@@ -51,10 +55,7 @@ if ! echo "$NOTARY_OUTPUT" | grep -q "status: Accepted"; then
   echo ""
   echo "Notarization failed. Fetching log..."
   if [ -n "$NOTARY_ID" ]; then
-    xcrun notarytool log "$NOTARY_ID" \
-      --apple-id "$NOTARY_APPLE_ID" \
-      --team-id "$NOTARY_TEAM_ID" \
-      --password "$NOTARY_PASSWORD" 2>&1 || true
+    xcrun notarytool log "$NOTARY_ID" "${NOTARY_AUTH[@]}" 2>&1 || true
   fi
   exit 1
 fi

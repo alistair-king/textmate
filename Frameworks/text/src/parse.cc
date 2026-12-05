@@ -50,14 +50,14 @@ namespace text
 				if(spaceCol == 0)
 				{
 					res.push_back(prevLen);
-					width -= prefixSize;
+					width = prefixSize < width ? width - prefixSize : 1; // an indent wider than the wrap column would wrap around
 					prefixSize = 0;
 					col = col - prevCol;
 				}
 				else
 				{
 					res.push_back(spaceLen);
-					width -= prefixSize;
+					width = prefixSize < width ? width - prefixSize : 1; // an indent wider than the wrap column would wrap around
 					prefixSize = 0;
 					col = col - spaceCol;
 					spaceCol = 0;

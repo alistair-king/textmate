@@ -163,7 +163,7 @@ namespace encoding
 			return;
 
 		NSError* error = nil;
-		NSSet* classes = [NSSet setWithObjects:NSDictionary.class, NSString.class, NSNumber.class, nil];
+		NSSet* classes = [NSSet setWithObjects:NSDictionary.class, NSString.class, NSData.class, NSNumber.class, nil];
 		NSDictionary* root = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:data error:&error];
 		if(!root)
 		{
@@ -179,8 +179,13 @@ namespace encoding
 			NSDictionary* rec = charsets[charset];
 			record_t r;
 			NSDictionary* words = rec[@"words"];
-			for(NSString* word in words)
-				r.words.emplace(word.UTF8String, [words[word] unsignedLongLongValue]);
+			for(id word in words) // NSData, or NSString as saved by earlier versions
+			{
+				if([word isKindOfClass:NSData.class])
+					r.words.emplace(std::string((char const*)[word bytes], [word length]), [words[word] unsignedLongLongValue]);
+				else if([word isKindOfClass:NSString.class])
+					r.words.emplace([word UTF8String], [words[word] unsignedLongLongValue]);
+			}
 			NSDictionary* bytes = rec[@"bytes"];
 			for(NSNumber* byte in bytes)
 				r.bytes.emplace(byte.unsignedCharValue, [bytes[byte] unsignedLongLongValue]);
@@ -214,11 +219,10 @@ namespace encoding
 				continue;
 
 			NSMutableDictionary* words = [NSMutableDictionary dictionary];
+			// As bytes: words are learned in the file's own charset (Latin-1, Shift-JIS, …),
+			// which as UTF-8 strings were nil and silently dropped.
 			for(auto const& word : pair.second.words)
-			{
-				if(NSString* key = @(word.first.c_str()))
-					words[key] = @(word.second);
-			}
+				words[[NSData dataWithBytes:word.first.data() length:word.first.size()]] = @(word.second);
 
 			NSMutableDictionary* bytes = [NSMutableDictionary dictionary];
 			for(auto const& byte : pair.second.bytes)

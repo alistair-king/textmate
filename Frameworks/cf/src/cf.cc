@@ -8,9 +8,10 @@ namespace cf
 			return NULL_STR;
 
 		CFIndex byteCount;
-		CFStringGetBytes(aString, CFRangeMake(0, CFStringGetLength(aString)), kCFStringEncodingUTF8, 0, false, nullptr, 0, &byteCount);
+		// A loss byte, as ns::to_s: an unpaired surrogate must not cut the text short.
+		CFStringGetBytes(aString, CFRangeMake(0, CFStringGetLength(aString)), kCFStringEncodingUTF8, '?', false, nullptr, 0, &byteCount);
 		std::string res(byteCount, '\0');
-		CFStringGetBytes(aString, CFRangeMake(0, CFStringGetLength(aString)), kCFStringEncodingUTF8, 0, false, (UInt8*)&res[0], byteCount, nullptr);
+		CFStringGetBytes(aString, CFRangeMake(0, CFStringGetLength(aString)), kCFStringEncodingUTF8, '?', false, (UInt8*)&res[0], byteCount, nullptr);
 		return res;
 	}
 
@@ -24,7 +25,12 @@ namespace cf
 
 	string_t::string_t (std::string const& str)
 	{
-		string.reset(CFStringCreateWithBytes(kCFAllocatorDefault, (UInt8*)str.data(), str.size(), kCFStringEncodingUTF8, false), CFRelease);
+		// Invalid UTF-8 gives NULL, and CFRelease(NULL) traps: fall back to a lossy reading.
+		CFStringRef res = CFStringCreateWithBytes(kCFAllocatorDefault, (UInt8*)str.data(), str.size(), kCFStringEncodingUTF8, false);
+		if(!res)
+			res = CFStringCreateWithBytes(kCFAllocatorDefault, (UInt8*)str.data(), str.size(), kCFStringEncodingMacRoman, false);
+		if(res)
+			string.reset(res, CFRelease);
 	}
 
 } /* cf */

@@ -18,6 +18,7 @@ std::string OakStackDump (int linesToSkip)
 	char trace[1024];
 	for(int i = 0; i < frames && n < sizeof(trace); ++i)
 		n += snprintf(trace + n, sizeof(trace) - n, "%p, ", callstack[i]);
+	n = std::min<int>(n, sizeof(trace) - 1); // snprintf returns what it would have written
 
 	if(n > 2)
 		trace[n - 2] = '\0';

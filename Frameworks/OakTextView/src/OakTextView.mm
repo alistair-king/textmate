@@ -428,6 +428,10 @@ NSNotificationName const OakTextViewThemeDidChangeNotification = @"OakTextViewTh
 
 - (void)setDocument:(OakDocument*)aDocument
 {
+	// A suggestion requested for the previous document must not appear in this one.
+	[_ghostTextTimer invalidate];
+	_ghostTextTimer = nil;
+	[self cancelCopilotGhostTextRequest];
 	[self clearGhostText];
 	_definitionHighlightRange = ng::range_t();
 	_lspHoverHighlightRange = ng::range_t();
