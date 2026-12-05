@@ -5,7 +5,6 @@
 #include <oak/datatypes.h>
 #include <crash/info.h>
 #include <sys/wait.h>
-#include <atomic>
 
 namespace io
 {
@@ -29,7 +28,9 @@ namespace io
 					posix_spawnattr_t flags;
 					if(posix_spawnattr_init(&flags) == 0)
 					{
-						if(posix_spawnattr_setflags(&flags, POSIX_SPAWN_SETSIGDEF|POSIX_SPAWN_CLOEXEC_DEFAULT) == 0)
+						// Its own process group (id = its pid): signalling -pid also reaches what
+						// it starts, e.g. the commands of a sh -c, which survived a timeout or cancel.
+						if(posix_spawnattr_setflags(&flags, POSIX_SPAWN_SETSIGDEF|POSIX_SPAWN_CLOEXEC_DEFAULT|POSIX_SPAWN_SETPGROUP) == 0 && posix_spawnattr_setpgroup(&flags, 0) == 0)
 						{
 							std::vector<char*> argv(args.size() + 1);
 							std::transform(args.begin(), args.end(), argv.begin(), [](std::string const& str){ return (char*)str.c_str(); });
@@ -110,8 +111,6 @@ namespace io
 		close(process.in);
 
 		__block std::string output, error;
-		__block bool success = false;
-
 		dispatch_group_t group = dispatch_group_create();
 
 		dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -122,22 +121,12 @@ namespace io
 			exhaust_fd(process.err, &error);
 		});
 
-		// Set once the process has exited but before it is reaped: until then its pid
-		// cannot be reused, so the timeout below never signals another process.
-		auto exited = std::make_shared<std::atomic<bool>>(false);
+		// Wait for the exit without reaping: the unreaped process keeps its pid, and
+		// so its process-group id, reserved until the signalling below is done.
 		dispatch_group_async(group, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
 			siginfo_t info;
-			waitid(P_PID, process.pid, &info, WEXITED|WNOWAIT);
-			*exited = true;
-			int status = 0;
-			if(waitpid(process.pid, &status, 0) != process.pid)
-				perror("io::vexec: waitpid");
-			else if(!WIFEXITED(status))
-				os_log_error(OS_LOG_DEFAULT, "Abnormal exit (%d) from ‘%{public}s’", status, text::join(command, " ").c_str());
-			else if(WEXITSTATUS(status) != 0)
-				os_log_error(OS_LOG_DEFAULT, "Exit code %d from ‘%{public}s’", WEXITSTATUS(status), text::join(command, " ").c_str());
-			else
-				success = true;
+			if(waitid(P_PID, process.pid, &info, WEXITED|WNOWAIT) == -1)
+				perror("io::vexec: waitid");
 		});
 
 		// Long enough for git status in a large repository or on a slow disk (SCM
@@ -146,14 +135,29 @@ namespace io
 		if(dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, kTimeoutNs)))
 		{
 			os_log_error(OS_LOG_DEFAULT, "io::exec timed out after 60s: '%{public}s'", text::join(command, " ").c_str());
-			if(!*exited)
-				kill(process.pid, SIGTERM);
-			dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC));
-			if(!*exited)
-				kill(process.pid, SIGKILL);
-			dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC));
+			// The whole process group: also what a sh -c started, which can outlive the
+			// shell and hold the output pipes open. The leader is not reaped yet, so the
+			// group id still names this command; SIGKILL only if SIGTERM did not end it.
+			kill(-process.pid, SIGTERM);
+			if(dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC)))
+			{
+				kill(-process.pid, SIGKILL);
+				dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC));
+			}
 		}
 		dispatch_release(group);
+
+		// Reaped only now that it is signalled no more (after a SIGKILL it has exited).
+		bool success = false;
+		int status = 0;
+		if(waitpid(process.pid, &status, 0) != process.pid)
+			perror("io::vexec: waitpid");
+		else if(!WIFEXITED(status))
+			os_log_error(OS_LOG_DEFAULT, "Abnormal exit (%d) from ‘%{public}s’", status, text::join(command, " ").c_str());
+		else if(WEXITSTATUS(status) != 0)
+			os_log_error(OS_LOG_DEFAULT, "Exit code %d from ‘%{public}s’", WEXITSTATUS(status), text::join(command, " ").c_str());
+		else
+			success = true;
 		return success ? output : NULL_STR;
 	}
 

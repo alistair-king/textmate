@@ -253,7 +253,7 @@
 	[self closeInput];
 
 	if(process)
-		kill(process.pid, SIGINT);
+		kill(-process.pid, SIGINT); // its process group: the commands the shell started too
 }
 
 - (void)writeToInput:(NSString*)someData

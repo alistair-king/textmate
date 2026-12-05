@@ -217,7 +217,7 @@
 - (void)cancel
 {
 	if(process && process.pid != -1)
-		kill(process.pid, SIGINT);
+		kill(-process.pid, SIGINT); // its process group: the commands the shell started too
 	[self closeInput];
 }
 
