@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <os/log.h>
 #import <EditorContextConnection.h>
 #import "ResourceSubscriptions.h"
 #import "ReviewAutomation.h"
@@ -165,6 +166,28 @@ static NSString* IDKey(id identifier) {
 }
 struct active_request { std::atomic<bool> cancelled{false}; };
 
+// --report-status cannot tell the agent it failed (see below), so a hook that
+// never reaches TextMate looked like an agent that reports nothing, and it was
+// passed over for reviews without a trace. Failures go to the unified log and
+// to ~/Library/Logs/TextMate/agent-status.log (kept under 256 KiB).
+static void LogStatusReportFailure (char const* state, NSString* reason) {
+    os_log_error(OS_LOG_DEFAULT, "textmate-mcp --report-status %{public}s: %{public}@", state, reason);
+    NSString* home = NSProcessInfo.processInfo.environment[@"HOME"] ?: NSHomeDirectory();
+    NSString* folder = [home stringByAppendingPathComponent:@"Library/Logs/TextMate"];
+    [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString* path = [folder stringByAppendingPathComponent:@"agent-status.log"];
+    if([[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil] fileSize] > 256 * 1024)
+        rename(path.fileSystemRepresentation, [path stringByAppendingString:@".1"].fileSystemRepresentation);
+    NSISO8601DateFormatter* formatter = [[NSISO8601DateFormatter alloc] init];
+    formatter.timeZone = NSTimeZone.localTimeZone;
+    NSString* session = NSProcessInfo.processInfo.environment[@"TM_CONTEXT_SESSION"] ?: @"(no TextMate terminal session)";
+    NSString* line = [NSString stringWithFormat:@"%@ session %@ state %s: %@\n", [formatter stringFromDate:NSDate.date], session, state, reason];
+    if(FILE* file = fopen(path.fileSystemRepresentation, "a")) {
+        fputs(line.UTF8String, file);
+        fclose(file);
+    }
+}
+
 int main(int argc, char const* argv[]) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
@@ -180,8 +203,10 @@ int main(int argc, char const* argv[]) {
             [[NSFileHandle fileHandleWithStandardInput] readDataToEndOfFile]; // the hook's event
             NSMutableDictionary* arguments = [@{ @"state": @(argv[2]) } mutableCopy];
             if(argc == 4) arguments[@"kind"] = @(argv[3]);
-            if(!editor_context::validate_arguments(editor_context::report_agent_status, arguments))
-                editor_context::query(editor_context::report_agent_status, arguments);
+            if(NSString* invalid = editor_context::validate_arguments(editor_context::report_agent_status, arguments))
+                LogStatusReportFailure(argv[2], invalid);
+            else if(NSDictionary* result = editor_context::query(editor_context::report_agent_status, arguments); result[@"error"])
+                LogStatusReportFailure(argv[2], [NSString stringWithFormat:@"%@ (%@)", result[@"error"], result[@"code"] ?: @"error"]);
             return 0;
         }
         if(argc == 2 && !strcmp(argv[1], "--print-config")) {
