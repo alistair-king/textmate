@@ -4,6 +4,7 @@
 #import <Preferences/FormatterRegistry.h>
 #import <Preferences/Keys.h>
 #import <io/environment.h>
+#import <text/changed_span.h>
 
 static NSString* runCustomFormatter (std::string const& command, NSString* inputText, std::map<std::string, std::string> const& variables, NSString** outError)
 {
@@ -143,25 +144,6 @@ static BOOL UserAllowsFormatCommand (std::string const& command)
 	return allowed;
 }
 
-// The span of `before` that differs from `after`, on character boundaries,
-// with its replacement: what is unchanged at either end is kept.
-static std::pair<std::pair<size_t, size_t>, std::string> ChangedSpan (std::string const& before, std::string const& after)
-{
-	size_t prefix = 0;
-	while(prefix < before.size() && prefix < after.size() && before[prefix] == after[prefix])
-		++prefix;
-	while(prefix > 0 && prefix < before.size() && (before[prefix] & 0xC0) == 0x80) // inside a multibyte character
-		--prefix;
-
-	size_t suffix = 0;
-	while(suffix < before.size() - prefix && suffix < after.size() - prefix && before[before.size() - 1 - suffix] == after[after.size() - 1 - suffix])
-		++suffix;
-	while(suffix > 0 && (before[before.size() - suffix] & 0xC0) == 0x80)
-		--suffix;
-
-	return { { prefix, before.size() - suffix }, after.substr(prefix, after.size() - prefix - suffix) };
-}
-
 @implementation OakTextView (Formatting)
 
 // One replacement of the whole buffer would drop every bookmark and mark in it
@@ -170,7 +152,7 @@ static std::pair<std::pair<size_t, size_t>, std::string> ChangedSpan (std::strin
 - (void)replaceTextChangedByFormatter:(std::string const&)output
 {
 	std::string const before = documentView->substr();
-	auto const [span, text] = ChangedSpan(before, output);
+	auto const [span, text] = text::changed_span(before, output);
 	size_t const caret = documentView->ranges().last().last.index;
 
 	documentView->perform_replacements({ { span, text } });
