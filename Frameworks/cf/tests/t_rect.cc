@@ -40,6 +40,8 @@ static CGRect from_str (std::string const& s)
 			}
 		}
 	}
+	if(x1 == 0) // no x: x1 - x0 would wrap around (size_t)
+		return CGRectZero;
 	return CGRectMake(x0, y0, x1 - x0, y1 - y0);
 }
 

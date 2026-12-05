@@ -23,7 +23,11 @@ void test_attributes ()
 	OAK_ASSERT_EQ(path::get_attr(file, "buz"), "jazz");
 	OAK_ASSERT_EQ(path::get_attr(file, "new"), "value");
 
-	OAK_ASSERT_EQ(path::attributes(file).size(), 2);
+	// macOS adds its own (e.g. com.apple.provenance to files a process creates).
+	size_t ours = 0;
+	for(auto const& pair : path::attributes(file))
+		ours += pair.first.find("com.apple.") == 0 ? 0 : 1;
+	OAK_ASSERT_EQ(ours, 2);
 
 	OAK_ASSERT_EQ(path::content(file), "«some content»");
 }
