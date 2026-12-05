@@ -11,6 +11,9 @@
 // types it once that agent can take a prompt. Nil `text` withdraws the prompt.
 // Set by the owner of the sessions.
 @property (copy) void (^terminalInput)(NSString* session, NSString* key, NSString* text);
+// Whether terminalInput reaches the agent in a session now (it reports its state);
+// unset, it always does. Automatic reviews go only to such reviewers.
+@property (copy) BOOL (^terminalAcceptsPrompts)(NSString* session);
 // Called when a session's MCP process ends (its agent quit or crashed).
 @property (copy) void (^sessionEnded)(NSString* session);
 - (void)shutdown;

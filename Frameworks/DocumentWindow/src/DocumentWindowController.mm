@@ -533,6 +533,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
                 [terminalOwner.terminalPanelController queueAgentPrompt:text key:key session:session];
             } status:^(NSString* state, NSString* kind){
                 [terminalOwner.terminalPanelController reportAgentState:state kind:kind session:session];
+            } promptable:^BOOL{
+                return [terminalOwner.terminalPanelController acceptsAgentPromptsInSession:session];
             }];
         };
         self.terminalPanelController.contextSessionClosed = ^(NSUUID* session){

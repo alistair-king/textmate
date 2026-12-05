@@ -116,3 +116,13 @@ import Testing
     prompts.statusChanged(reported.records.map(\.state))
     #expect(prompts.takeDeliverable() == "review request")
 }
+
+@Test func agentPromptsKnowWhetherTheAgentReportsStatus() {
+    var prompts = TerminalAgentPrompts()
+    #expect(!prompts.reportsStatus) // e.g. Copilot: a review prompt could never be typed
+    prompts.statusChanged([.idle])
+    #expect(prompts.reportsStatus)
+    prompts.statusChanged([]) // the agent's MCP session ended
+    #expect(!prompts.reportsStatus)
+    #expect(prompts.statusReports == 2)
+}

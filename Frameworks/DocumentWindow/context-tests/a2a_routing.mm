@@ -129,7 +129,48 @@ int main() {
         [gateway revokeSession:@"sender"];
         require([query(@"sender", @"a2a_send_review", request)[@"code"] isEqual:@"reviewer_unavailable"], @"Retired sender remained discoverable.");
         [gateway shutdown];
+
+        // Reviewers TextMate can prompt: only an agent reporting its state is typed into.
+        TerminalA2A* prompting = [[RoutingTestGateway alloc] initWithDirectory:@(pattern)];
+        auto ask = [&](NSString* session, NSString* method, NSDictionary* arguments = @{}) {
+            return [prompting perform:method arguments:arguments session:session peer:getpid()
+                provider:^EditorContextSnapshot*(NSString*, NSDictionary*) {
+                    return [EditorContextSnapshot response:@{ @"windowId": @"routing-test" }];
+                }];
+        };
+        for(NSString* session in @[@"silent", @"author", @"reporting", @"second-author"])
+            ask(session, @"a2a_opt_in", @{ @"projectPath": @"/tmp/project", @"projectId": @"shared-git-directory", @"automatic": @YES });
+        NSMutableSet* reports = [NSMutableSet setWithObjects:@"author", @"second-author", @"reporting", nil];
+        prompting.terminalAcceptsPrompts = ^BOOL(NSString* session){ return [reports containsObject:session]; };
+        NSMutableArray<NSArray<NSString*>*>* prompts = [NSMutableArray array];
+        prompting.terminalInput = ^(NSString* session, NSString* key, NSString* text){ if(text) [prompts addObject:@[session, key]]; };
+
+        NSDictionary* first = ask(@"author", @"a2a_send_review", @{ @"review": @"A diff.", @"messageId": @"first" });
+        require([prompts.lastObject[0] isEqual:@"reporting"], @"A silent terminal, registered first, was chosen over one that reports its state.");
+        NSDictionary* secondReview = ask(@"second-author", @"a2a_send_review", @{ @"review": @"Another diff.", @"messageId": @"second" });
+        require([prompts.lastObject[0] isEqual:@"reporting"] && secondReview[@"task"][@"id"], @"The second review did not go to the reporting agent.");
+        // The announcement names its task: claiming that task claims it, whatever else is queued.
+        NSString* secondID = secondReview[@"task"][@"id"];
+        require([ask(@"reporting", @"a2a_claim", @{ @"taskId": secondID })[@"task"][@"status"][@"state"] isEqual:@"TASK_STATE_WORKING"], @"Claiming a named queued review did not claim it.");
+        // The first review's announcement may have been used up: a reply announces queued reviews again.
+        NSUInteger before = prompts.count;
+        ask(@"reporting", @"a2a_reply", @{ @"taskId": secondID, @"findings": @"No findings." });
+        require(prompts.count == before + 1 && [prompts.lastObject[1] isEqual:first[@"task"][@"id"]], @"A queued review was not announced again after a reply.");
+        // The first author's terminal closes: nobody waits for its review any more.
+        [prompting revokeSession:@"author"];
+        NSDictionary* orphan = ask(@"reporting", @"a2a_claim", @{ @"taskId": first[@"task"][@"id"] })[@"task"];
+        require([orphan[@"status"][@"state"] isEqual:@"TASK_STATE_CANCELED"], @"A closed requester's review stayed queued.");
+        // Only a silent agent left: fail at once rather than wait for a prompt that is never typed.
+        [reports removeObject:@"reporting"];
+        require([ask(@"second-author", @"a2a_send_review", @{ @"review": @"A third diff.", @"messageId": @"third" })[@"code"] isEqual:@"reviewer_unpromptable"],
+            @"A review was sent to agents TextMate cannot prompt.");
+        NSDictionary* listed = nil;
+        for(NSDictionary* reviewer in ask(@"second-author", @"a2a_list_reviewers")[@"reviewers"])
+            if([reviewer[@"cardUrl"] isEqual:first[@"cardUrl"]]) listed = reviewer;
+        require(listed && ![listed[@"promptable"] boolValue], @"Discovery did not say the reviewer cannot be prompted.");
+        [prompting shutdown];
+
         [NSFileManager.defaultManager removeItemAtPath:@(pattern) error:nil];
-        puts("Automatic review routing to another terminal, announcement, project isolation, delivery modes, retries, and retirement passed.");
+        puts("Automatic review routing to another terminal, announcement, project isolation, delivery modes, retries, retirement, and promptable reviewers passed.");
     }
 }

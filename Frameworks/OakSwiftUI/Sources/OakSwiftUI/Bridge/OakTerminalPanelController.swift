@@ -375,6 +375,7 @@ private final class TerminalContainer: NSView {
                 let input: TerminalAgentPrompts.UserInput = plain && (event.keyCode == 36 || event.keyCode == 76) ? .submit :
                     plain && event.keyCode == 53 ? .other : .edit
                 sessions[index].prompts.user(input)
+                if input == .submit && sessions[index].prompts.hasPending { deliverPromptsUnlessBusy(after: sessions[index]) }
             }
         }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -418,6 +419,25 @@ private final class TerminalContainer: NSView {
         sessions[index].prompts.statusChanged(records.map(\.state))
         deliverPrompts(at: index)
         rebuildTabs()
+    }
+
+    /// A Return on an empty input line, or on a draft the user deleted by hand,
+    /// changes no status, so a held prompt would wait for the next report. If none
+    /// arrives soon after the Return, it started no work: the prompt can be typed.
+    private func deliverPromptsUnlessBusy(after session: Session) {
+        let uuid = session.uuid, reports = session.prompts.statusReports
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, let index = self.sessions.firstIndex(where: { $0.uuid == uuid }),
+                  self.sessions[index].prompts.statusReports == reports else { return }
+            self.deliverPrompts(at: index)
+            self.rebuildTabs()
+        }
+    }
+
+    /// Whether TextMate can type a prompt for the agent in a session: it reports its
+    /// state. A reviewer that reports nothing would never be told about a review.
+    @objc public func acceptsAgentPrompts(session identifier: UUID) -> Bool {
+        sessions.first { $0.uuid == identifier }?.prompts.reportsStatus ?? false
     }
 
     private func deliverPrompts(at index: Int) {

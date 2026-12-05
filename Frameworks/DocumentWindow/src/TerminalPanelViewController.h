@@ -50,6 +50,8 @@ extern NSString* const kTerminalPanelPositionBottom;
 - (void)queueAgentPrompt:(NSString*)text key:(NSString*)key session:(NSUUID*)identifier;
 // An agent's state as its hooks report it, shown and used like its own OSC 7501 reports.
 - (void)reportAgentState:(NSString*)state kind:(NSString*)kind session:(NSUUID*)identifier;
+// Whether queued prompts can reach the agent in a session: it reports its state.
+- (BOOL)acceptsAgentPromptsInSession:(NSUUID*)identifier;
 - (void)applyTerminalFont:(NSFont*)font;
 - (void)applyTerminalBackground:(NSColor*)background foreground:(NSColor*)foreground caret:(NSColor*)caret selection:(NSColor*)selection syntaxColors:(NSArray<NSColor*>*)syntaxColors;
 @property (nonatomic, readonly) BOOL terminalHasRunningWork; // a session is running a foreground program

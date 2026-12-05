@@ -167,6 +167,18 @@ NSString* taskCursor(NSDictionary* task) {
         [self withdraw:task route:route];
         updateStatus(task.value, failed, @"The receiving terminal or MCP session closed.");
     }
+    // Automatic reviews this terminal asked for: nobody waits for their findings now.
+    for(TerminalA2ARoute* other in _routes) {
+        for(TerminalA2ATask* task in other.tasks) {
+            if(!task.automatic || !active(task.value) || ![task.sender isEqual:route.terminal]) continue;
+            [self withdraw:task route:other];
+            updateStatus(task.value, canceled, @"The requesting terminal or MCP session closed.");
+        }
+    }
+}
+
+- (BOOL)acceptsPrompts:(TerminalA2ARoute*)route {
+    return !self.terminalAcceptsPrompts || self.terminalAcceptsPrompts(route.terminal);
 }
 
 // An automatic request is typed into the reviewer's terminal once that agent can
@@ -459,6 +471,8 @@ NSString* taskCursor(NSDictionary* task) {
     NSAssert(NSThread.isMainThread, @"Handle A2A requests on the main thread");
     if(NSString* invalid = editor_context::validate_arguments(method, arguments))
         return editor_context::failure(invalid, @"invalid_arguments");
+    if([method isEqual:@"a2a_wait_review"]) // waits in the MCP helper, using a2a_get_task
+        return editor_context::failure(@"a2a_wait_review is answered by the MCP helper.", @"invalid_request");
     BOOL send = [method isEqual:@"a2a_send_review"];
     BOOL cancel = [method isEqual:@"a2a_cancel_task"];
     TerminalA2ARoute* sender = _reviewers[session];
@@ -467,7 +481,7 @@ NSString* taskCursor(NSDictionary* task) {
         for(TerminalA2ARoute* route in _routes) {
             if(!route.live || !sender.projectId || ![route.projectId isEqual:sender.projectId]) continue;
             [reviewers addObject:@{ @"cardUrl": [self cardURL:route], @"projectPath": route.projectPath,
-                @"automatic": @(route.automatic), @"ownSession": @([route.terminal isEqual:session]) }];
+                @"automatic": @(route.automatic), @"promptable": @([self acceptsPrompts:route]), @"ownSession": @([route.terminal isEqual:session]) }];
         }
         return @{ @"reviewers": reviewers };
     }
@@ -492,12 +506,15 @@ NSString* taskCursor(NSDictionary* task) {
         // the original route, even if another reviewer is now available or the
         // original one has since retired: its retained task is the answer.
         TerminalA2ARoute* selected = priorRoute;
-        BOOL busy = NO;
+        BOOL busy = NO, silent = NO;
         if(!selected) {
             NSSet* waiting = [self waitingSessions];
             NSUInteger bestLoad = NSUIntegerMax;
             for(TerminalA2ARoute* candidate in _routes) {
                 if(!candidate.live || !candidate.automatic || [candidate.terminal isEqual:session] || ![candidate.projectId isEqual:sender.projectId]) continue;
+                // TextMate types the request only into an agent that reports its state;
+                // chosen, a silent one would leave the sender waiting for nothing.
+                if(![self acceptsPrompts:candidate]) { silent = YES; continue; }
                 if([waiting containsObject:candidate.terminal]) { busy = YES; continue; }
                 NSUInteger pending = 0;
                 for(TerminalA2ATask* task in candidate.tasks) if(active(task.value)) ++pending;
@@ -505,6 +522,8 @@ NSString* taskCursor(NSDictionary* task) {
                 if(pending < bestLoad) { selected = candidate; bestLoad = pending; }
             }
         }
+        if(!selected && silent && !busy)
+            return editor_context::failure(@"The other agents for this project do not report their state to TextMate, so it cannot tell them about a review (for example GitHub Copilot, pi, opencode, Claude Code before 2.1.295, or Codex before its TextMate hooks are trusted in /hooks). Start a reviewer with tm-claude or tm-codex, or ask that agent to run a2a_claim, then request the review again.", @"reviewer_unpromptable");
         if(!selected && busy)
             return editor_context::failure(@"Every other agent for this project is waiting for a review of its own. Use a2a_claim to take any review waiting for this session and answer it with a2a_reply, then request your review again.", @"reviewer_busy");
         if(!selected) return editor_context::failure(@"No other agent is running for this project in a TextMate terminal. Start one, for example with tm-claude or tm-codex, in another terminal tab, then request the review again.", @"reviewer_unavailable");
@@ -556,6 +575,8 @@ NSString* taskCursor(NSDictionary* task) {
             if([nextState isEqual:completed])
                 task.value[@"artifacts"] = @[@{ @"artifactId": uuid(), @"name": @"Review findings", @"parts": @[@{ @"text": findings }] }];
             updateStatus(task.value, nextState, [nextState isEqual:completed] ? nil : findings);
+            for(TerminalA2ATask* queued in route.tasks)
+                if(queued.automatic && [queued.value[@"status"][@"state"] isEqual:submitted]) [self announce:queued route:route];
             return [task.value copy];
         }
         return editor_context::failure(@"Task not found for this reviewer.", @"task_not_found");
@@ -575,9 +596,14 @@ NSString* taskCursor(NSDictionary* task) {
     }
     if(!route.peers[@(peer)]) return editor_context::failure(notRegistered, @"reviewer_unavailable");
     if(arguments[@"taskId"]) {
-        for(TerminalA2ATask* task in route.tasks)
-            if([task.value[@"id"] isEqual:arguments[@"taskId"]])
-                return @{ @"task": [task.value copy], @"windowId": window[@"windowId"] };
+        for(TerminalA2ATask* task in route.tasks) {
+            if(![task.value[@"id"] isEqual:arguments[@"taskId"]]) continue;
+            if([task.value[@"status"][@"state"] isEqual:submitted]) {
+                [self withdraw:task route:route];
+                updateStatus(task.value, working);
+            }
+            return @{ @"task": [task.value copy], @"windowId": window[@"windowId"] };
+        }
         return editor_context::failure(@"Task not found for this reviewer.", @"task_not_found");
     }
     for(NSString* state in @[working, submitted]) {

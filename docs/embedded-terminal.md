@@ -36,7 +36,7 @@ Programs that support the Program Status Protocol (OSC 7501) can report their st
 
 Status follows the terminal when you reorder tabs or move them between windows. Custom tab names remain intact. Selecting a tab, switching to it with the terminal tab shortcuts, or typing in the focused terminal acknowledges completed and failed results. Pending approvals and questions remain visible until the program reports that it has resumed. A blocked worker takes priority over working or completed records; work still running takes priority over completed results.
 
-This uses reports from the running program, without reading its displayed text or inferring activity from silence. Claude Code 2.1.295 and later supports the protocol. Other programs and agent versions need to emit OSC 7501 themselves; the TextMate launchers do not install status hooks or plugins. Unsupported programs show no status indicator. “Result ready” describes the reported work, rather than guaranteeing every background task has finished.
+This uses reports from the running program, without reading its displayed text or inferring activity from silence. Claude Code 2.1.295 and later supports the protocol. Other programs and agent versions need to emit OSC 7501 themselves. The one exception is `tm-codex`, which gives Codex hooks that report its state through TextMate instead (see [Terminal A2A](terminal-a2a.md)); the other launchers install no status hooks or plugins. Unsupported programs show no status indicator. “Result ready” describes the reported work, rather than guaranteeing every background task has finished.
 
 ## Opening files from terminal output
 
