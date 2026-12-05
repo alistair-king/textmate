@@ -25,7 +25,7 @@ inline NSArray<NSString*>* tool_names() {
     static NSArray* names = @[ @"get_editor_context", @"list_open_documents", @"read_document", @"get_diagnostics",
         @"get_definition", @"find_references", @"get_document_symbols", @"search_workspace_symbols", @"get_hover",
         @"navigate_editor", @"propose_document_edits", @"get_edit_proposal_status", @"get_editor_changes",
-        @"a2a_opt_in", @"a2a_claim", @"a2a_reply", @"a2a_send_review", @"a2a_get_task", @"a2a_cancel_task", @"a2a_list_reviewers" ];
+        @"a2a_opt_in", @"a2a_claim", @"a2a_reply", @"a2a_send_review", @"a2a_wait_review", @"a2a_get_task", @"a2a_cancel_task", @"a2a_list_reviewers" ];
     return names;
 }
 inline bool is_language_query(NSString* method) {
@@ -157,7 +157,7 @@ inline NSString* validate_arguments(NSString* method, NSDictionary* arguments) {
                 (!outcome || [@[@"completed", @"rejected", @"failed"] containsObject:outcome])
                 ? nil : @"Provide taskId, up to 64 KiB of findings or reason, and an optional outcome of completed, rejected, or failed";
         }
-        if([method isEqual:@"a2a_get_task"] || [method isEqual:@"a2a_cancel_task"])
+        if([method isEqual:@"a2a_get_task"] || [method isEqual:@"a2a_cancel_task"] || [method isEqual:@"a2a_wait_review"])
             return arguments.count == 2 && identifier(arguments[@"cardUrl"], path_limit) && identifier(arguments[@"taskId"])
                 ? nil : @"Provide cardUrl and taskId";
         id messageID = arguments[@"messageId"];

@@ -349,11 +349,11 @@ class MCPTests(unittest.TestCase):
                          ["get_editor_context", "list_open_documents", "read_document", "get_diagnostics",
                           "get_definition", "find_references", "get_document_symbols", "search_workspace_symbols",
                           "get_hover", "navigate_editor", "propose_document_edits", "get_edit_proposal_status",
-                          "get_editor_changes", "a2a_opt_in", "a2a_claim", "a2a_reply", "a2a_send_review", "a2a_get_task", "a2a_cancel_task", "a2a_list_reviewers"])
+                          "get_editor_changes", "a2a_opt_in", "a2a_claim", "a2a_reply", "a2a_send_review", "a2a_wait_review", "a2a_get_task", "a2a_cancel_task", "a2a_list_reviewers"])
         self.assertEqual({t["name"] for t in tools if not t["annotations"]["readOnlyHint"]},
                          {"navigate_editor", "propose_document_edits", "a2a_opt_in", "a2a_claim", "a2a_reply", "a2a_send_review", "a2a_cancel_task"})
         self.assertEqual({t["name"] for t in tools if t["annotations"]["openWorldHint"]},
-                         {"a2a_claim", "a2a_reply", "a2a_send_review", "a2a_get_task"})
+                         {"a2a_claim", "a2a_reply", "a2a_send_review", "a2a_wait_review", "a2a_get_task"})
         self.assertEqual({t["name"] for t in tools if t["annotations"]["destructiveHint"]}, {"a2a_cancel_task"})
         self.assertEqual(replies[2]["result"], {})
         self.assertEqual(replies[3]["error"]["code"], -32601)
