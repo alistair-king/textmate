@@ -68,6 +68,7 @@
 	[[LSPManager sharedManager] flushPendingChangesForDocument:doc];
 
 	__weak OakTextView* weakSelf = self;
+	size_t const requestRevision = documentView->revision();
 	_lspHoverRequestId = [[LSPManager sharedManager] requestHoverForDocument:doc
 		line:pos.line
 		character:pos.column
@@ -107,7 +108,7 @@
 				};
 			}
 
-			if(content)
+			if(content && strongSelf->documentView->revision() == requestRevision) // `index` is of the text the server was asked about
 			{
 				ng::range_t wordRange = ng::extend(*strongSelf->documentView, index, kSelectionExtendToWord).last();
 				CGRect wordRect = strongSelf->documentView->rect_for_range(wordRange.min().index, wordRange.max().index);
@@ -228,11 +229,8 @@
 	{
 		[_lspHoverTooltip dismiss];
 	}
-	if(!_lspHoverHighlightRange.empty() && documentView)
-	{
-		[self setNeedsDisplayInRect:NSRectFromCGRect(documentView->rect_for_range(_lspHoverHighlightRange.min().index, _lspHoverHighlightRange.max().index))];
-		_lspHoverHighlightRange = ng::range_t();
-	}
+	[self setNeedsDisplayForRange:_lspHoverHighlightRange];
+	_lspHoverHighlightRange = ng::range_t();
 }
 
 // MARK: - Syntax Highlighting
@@ -566,11 +564,8 @@
 
 - (void)infoTooltipDidDismiss:(OakInfoTooltip*)tooltip
 {
-	if(!_lspHoverHighlightRange.empty() && documentView)
-	{
-		[self setNeedsDisplayInRect:NSRectFromCGRect(documentView->rect_for_range(_lspHoverHighlightRange.min().index, _lspHoverHighlightRange.max().index))];
-		_lspHoverHighlightRange = ng::range_t();
-	}
+	[self setNeedsDisplayForRange:_lspHoverHighlightRange];
+	_lspHoverHighlightRange = ng::range_t();
 }
 
 @end

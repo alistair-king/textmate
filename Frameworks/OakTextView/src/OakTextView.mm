@@ -3953,9 +3953,19 @@ static char const* kOakMenuItemTitle = "OakMenuItemTitle";
 
 - (void)clearDefinitionHighlight
 {
-	if(!_definitionHighlightRange.empty() && documentView)
-		[self setNeedsDisplayInRect:NSRectFromCGRect(documentView->rect_for_range(_definitionHighlightRange.min().index, _definitionHighlightRange.max().index))];
+	[self setNeedsDisplayForRange:_definitionHighlightRange];
 	_definitionHighlightRange = ng::range_t();
+}
+
+// A remembered range (definition or hover highlight) may be past the end of a
+// buffer edited since, e.g. by undo: redraw the visible text instead.
+- (void)setNeedsDisplayForRange:(ng::range_t const&)range
+{
+	if(range.empty() || !documentView)
+		return;
+	if(range.max().index <= documentView->size())
+			[self setNeedsDisplayInRect:NSRectFromCGRect(documentView->rect_for_range(range.min().index, range.max().index))];
+	else	[self setNeedsDisplayInRect:self.visibleRect];
 }
 
 // =================

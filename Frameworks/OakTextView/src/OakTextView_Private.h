@@ -446,6 +446,7 @@ struct diagnostic_banner_t
 - (void)lspRequestHoverAtIndex:(ng::index_t)index;
 - (void)cancelLSPHoverRequest;
 - (void)dismissLSPHoverPanel;
+- (void)setNeedsDisplayForRange:(ng::range_t const&)range; // also when the range is past the end of the buffer
 - (NSMutableAttributedString*)syntaxHighlight:(NSString*)code withGrammar:(NSString*)grammarScope;
 - (void)showLSPHoverTooltip:(OakTooltipContent*)content atRect:(NSRect)rect;
 - (OakTooltipContent*)createTooltipContentFromHover:(NSDictionary*)hover grammarScope:(NSString*)grammarScope;
