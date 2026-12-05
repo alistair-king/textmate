@@ -24,6 +24,8 @@ namespace ng
 		typedef indexed_map_t<bool> tree_t;
 		tree_t _misspellings;    // true = misspelled, false = proper
 		bool _disabled = false;
+		// Parsed while disabled (wait_for_repair): checked at the next misspellings().
+		mutable size_t _pendingFrom = SIZE_MAX, _pendingTo = 0;
 	};
 
 	struct symbols_t : meta_data_t
