@@ -595,7 +595,7 @@ namespace ng
 				if(line == 0)
 					return 0;
 
-				for(size_t n = line-1; n > 0; --n)
+				for(size_t n = line; n-- > 0; ) // down to line 0, which can be the boundary too
 				{
 					size_t eol = buffer.eol(n);
 					if(plist::is_true(bundles::value_for_setting("excludeFromParagraphSelection", buffer.scope(eol))))
