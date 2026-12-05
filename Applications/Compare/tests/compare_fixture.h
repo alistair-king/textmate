@@ -5,6 +5,14 @@
 #include <algorithm>
 #include <initializer_list>
 
+// The temporary folder's real path (/private/var/…): Compare resolves the
+// folders it compares, so paths it reports start this way.
+static inline NSString* CompareTemporaryDirectory ()
+{
+	char buffer[PATH_MAX];
+	return realpath(NSTemporaryDirectory().fileSystemRepresentation, buffer) ? @(buffer) : NSTemporaryDirectory();
+}
+
 // A repository (left, main checkout on `main`) and a linked worktree (right,
 // on `feature`) with one example of every comparison status. Shared by the
 // model tests and the window tests. Helpers return an error message, nil on
@@ -62,7 +70,7 @@ namespace compare_fixture {
 	inline compare_fixture_t create (NSString* git)
 	{
 		compare_fixture_t fixture;
-		NSString* base = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"compare-fixture-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+		NSString* base = [CompareTemporaryDirectory() stringByAppendingPathComponent:[@"compare-fixture-" stringByAppendingString:NSUUID.UUID.UUIDString]];
 		base = base.stringByResolvingSymlinksInPath;
 		NSString* left  = [base stringByAppendingPathComponent:@"main"];
 		NSString* right = [base stringByAppendingPathComponent:@"feature"];

@@ -362,6 +362,11 @@ static NSURL* TextMateApplicationURL ()
 - (instancetype)initWithLeftPath:(NSString*)left rightPath:(NSString*)right focus:(NSString*)focus
 {
 	NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1000, 680) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+	// Real paths: a root that is a link (/tmp, a symlinked folder) is refused by the
+	// confinement checks when saving or copying, and a linked file would compare
+	// as a link (“symbolic link”) instead of its text.
+	left  = RealPath(left);
+	right = RealPath(right);
 	if(self = [super initWithWindow:window])
 	{
 		_leftPath  = [left copy];
@@ -631,28 +636,31 @@ static NSURL* TextMateApplicationURL ()
 	});
 }
 
-// The path relative to whichever root contains it, or nil.
+// The path relative to whichever root contains it, or nil. When one root is
+// inside the other (a worktree under its repository), the inner one: it is the
+// longer matching prefix.
 - (NSString*)relativePathForEventPath:(NSString*)path left:(BOOL*)left
 {
+	NSString* match = nil;
+	NSString* relative = nil;
 	for(BOOL isLeft : { YES, NO })
 	{
 		NSString* root = isLeft ? _leftPath : _rightPath;
 		for(NSString* base in @[ root, RealPath(root) ])
 		{
+			if(match && base.length <= match.length)
+				continue;
 			if([path isEqualToString:base])
-			{
-				*left = isLeft;
-				return @"";
-			}
-			NSString* prefix = [base stringByAppendingString:@"/"];
-			if([path hasPrefix:prefix])
-			{
-				*left = isLeft;
-				return [path substringFromIndex:prefix.length].precomposedStringWithCanonicalMapping;
-			}
+				relative = @"";
+			else if([path hasPrefix:[base stringByAppendingString:@"/"]])
+				relative = [path substringFromIndex:base.length + 1].precomposedStringWithCanonicalMapping;
+			else
+				continue;
+			match = base;
+			*left = isLeft;
 		}
 	}
-	return nil;
+	return relative;
 }
 
 // Compare again after changes to anything compared, or to files that are not
