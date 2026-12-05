@@ -176,6 +176,12 @@ typedef NS_ENUM(NSInteger, TerminalDividerDrag) {
 		_terminalController = [[OakTerminalPanelController alloc] init];
 		_terminalTabBarController = [[TerminalTabBarController alloc] initWithTerminalController:_terminalController];
 		__weak TerminalPanelViewController* weakSelf = self;
+		// Dragging the last tab away empties the panel as closing it does: a detached
+		// terminal window then closes instead of lingering. (Moving sessions through
+		// takeTerminalSession:fromPanel:, e.g. when merging windows, is not this.)
+		_terminalTabBarController.lastTabDraggedAwayHandler = ^{
+			if(weakSelf.lastSessionClosedHandler) weakSelf.lastSessionClosedHandler();
+		};
 		_terminalTabBarController.detachSessionHandler = ^(NSUUID* identifier){
 			if(weakSelf.detachSessionHandler) weakSelf.detachSessionHandler(identifier);
 		};
