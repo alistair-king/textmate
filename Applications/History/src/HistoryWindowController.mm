@@ -3,6 +3,7 @@
 #import "HistoryGraphView.h"
 #import "HistorySidebar.h"
 #import "HistoryCommitView.h"
+#import "HistoryActions.h"
 #import <ns/ns.h>
 
 static NSUserInterfaceItemIdentifier const kGraphColumn       = @"graph";
@@ -11,7 +12,7 @@ static NSUserInterfaceItemIdentifier const kAuthorColumn      = @"author";
 static NSUserInterfaceItemIdentifier const kDateColumn        = @"date";
 static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 
-@interface HistoryWindowController () <NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, HistoryModelDelegate, HistorySidebarDelegate, HistoryCommitViewDelegate>
+@interface HistoryWindowController () <NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, HistoryModelDelegate, HistorySidebarDelegate, HistoryCommitViewDelegate, NSMenuDelegate>
 @end
 
 @implementation HistoryWindowController
@@ -31,7 +32,13 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	int _pendingFind;                 // ±1: find the next or previous match once more rows load
 
 	HistoryCommitView* _commitView;
-	std::string _pendingCommit;       // select once loaded (a clicked parent)
+	NSString* _git;
+	std::string _pendingCommit;       // select once loaded: a clicked parent, or the selection kept through a reload
+	BOOL _restoring;                  // _pendingCommit is the kept selection: no scrolling, no beep
+	std::string _selectedCommit;      // kept through reloads
+	std::string _topCommit;           // the top visible commit, kept through reloads
+	std::string _restoreTop;          // scroll to this commit once loaded
+	BOOL _reloadingTable;
 }
 
 - (instancetype)initWithGit:(NSString*)git commonDir:(NSString*)commonDir name:(NSString*)name worktree:(NSString*)worktree
@@ -40,6 +47,7 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	if(self = [super initWithWindow:window])
 	{
 		_commonDir = commonDir;
+		_git       = git;
 		window.title    = name;
 		window.subtitle = (worktree ?: commonDir).stringByAbbreviatingWithTildeInPath;
 		window.minSize  = NSMakeSize(500, 300);
@@ -56,6 +64,7 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 		_model.filter   = [HistoryModel savedFilterForRepository:commonDir];
 		[self filterDidChange];
 		[_model reload];
+		[_model startWatching];
 		[self updateStatus];
 	}
 	return self;
@@ -71,6 +80,8 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	_tableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
 	_tableView.dataSource = self;
 	_tableView.delegate   = self;
+	_tableView.menu = [NSMenu new];
+	_tableView.menu.delegate = self;
 	_tableView.autosaveName = @"HistoryTable";
 	_tableView.autosaveTableColumns = YES;
 
@@ -189,9 +200,17 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 
 - (void)historyModel:(HistoryModel*)model didLoadRowsFrom:(NSUInteger)first
 {
-	if(first == 0)
+	if(first == 0) // a new history: keep the selection and the top row once they load again
 	{
+		_reloadingTable = YES;
 		[_tableView reloadData];
+		_reloadingTable = NO;
+		if(!_selectedCommit.empty() && _pendingCommit.empty())
+		{
+			_pendingCommit = _selectedCommit;
+			_restoring = YES;
+		}
+		_restoreTop = _topCommit;
 		[self showSelectedCommit];
 	}
 	else
@@ -204,20 +223,42 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	if(width > graph.width)
 		graph.width = width;
 	[self updateStatus];
+	[self restorePending];
 	[self scrolled:nil]; // a short first page may already be all that shows
-	if(_pendingFind)
-		[self findMatch:_pendingFind > 0];
-	if(!_pendingCommit.empty())
-		[self selectCommit:_pendingCommit];
 }
 
 - (void)historyModel:(HistoryModel*)model didFinishWithError:(NSString*)error
 {
 	[self updateStatus];
+	[self restorePending];
+}
+
+// Finishes what waits for rows: the top row, a selection, a search match.
+- (void)restorePending
+{
+	if(!_restoreTop.empty())
+	{
+		NSInteger row = [_model rowForCommit:_restoreTop];
+		if(row >= 0)
+		{
+			NSClipView* clipView = _tableView.enclosingScrollView.contentView;
+			[clipView scrollToPoint:[clipView constrainBoundsRect:NSMakeRect(0, NSMinY([_tableView rectOfRow:row]) - clipView.contentInsets.top, 1, NSHeight(clipView.bounds))].origin];
+			[_tableView.enclosingScrollView reflectScrolledClipView:clipView];
+			_restoreTop.clear();
+		}
+		else if(_model.finished)
+		{
+			_restoreTop.clear();
+		}
+		else
+		{
+			[_model loadMore];
+		}
+	}
 	if(_pendingFind)
 		[self findMatch:_pendingFind > 0];
 	if(!_pendingCommit.empty())
-		[self selectCommit:_pendingCommit];
+		[self selectCommit:_pendingCommit restoring:_restoring];
 }
 
 - (void)updateStatus
@@ -277,7 +318,6 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	_firstParent.state   = filter.first_parent ? NSControlStateValueOn : NSControlStateValueOff;
 	[HistoryModel saveFilter:filter forRepository:_commonDir];
 	_pendingFind = 0;
-	_pendingCommit.clear();
 	if(_searchText)
 		[self startSearch:_searchText thenFind:NO];
 	[self updateStatus];
@@ -287,6 +327,11 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 
 - (void)tableViewSelectionDidChange:(NSNotification*)notification
 {
+	if(_reloadingTable)
+		return; // the rows went: the selection is restored once they load
+	NSInteger row = _tableView.selectedRow;
+	_selectedCommit = row >= 0 && row < NSInteger(_model.count) ? [_model commitAtRow:row].id : std::string();
+	_pendingCommit.clear(); // a choice of the user's replaces what was waiting
 	[self showSelectedCommit];
 }
 
@@ -338,21 +383,36 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	[self selectCommit:commit];
 }
 
-// Selects `commit`, loading history until it arrives.
 - (void)selectCommit:(std::string const&)commit
 {
+	[self selectCommit:commit restoring:NO];
+}
+
+// Selects `commit`, loading history until it arrives. Restoring a kept
+// selection neither scrolls nor complains when the commit has gone.
+- (void)selectCommit:(std::string const&)commitReference restoring:(BOOL)restoring
+{
+	std::string commit = commitReference; // may be _pendingCommit, cleared next
 	_pendingCommit.clear();
 	NSInteger row = [_model rowForCommit:commit];
 	if(row >= 0)
 	{
 		[_tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-		[_tableView scrollRowToVisible:row];
-		[self.window makeFirstResponder:_tableView];
+		if(!restoring)
+		{
+			[_tableView scrollRowToVisible:row];
+			[self.window makeFirstResponder:_tableView];
+		}
 	}
 	else if(!_model.finished)
 	{
 		_pendingCommit = commit;
+		_restoring = restoring;
 		[_model loadMore];
+	}
+	else if(restoring)
+	{
+		_selectedCommit.clear();
 	}
 	else
 	{
@@ -462,7 +522,34 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 {
 	NSRange visible = [_tableView rowsInRect:_tableView.visibleRect];
 	[_model showingRow:NSMaxRange(visible)];
+	NSInteger top = [_tableView rowAtPoint:NSMakePoint(0, NSMinY(_tableView.visibleRect) + _tableView.enclosingScrollView.contentView.contentInsets.top + 1)];
+	if(_restoreTop.empty() && !_reloadingTable && top >= 0 && top < NSInteger(_model.count))
+		_topCommit = [_model commitAtRow:top].id;
 }
+
+// MARK: - Context menu
+
+- (void)menuNeedsUpdate:(NSMenu*)menu
+{
+	[menu removeAllItems];
+	NSInteger row = _tableView.clickedRow;
+	if(row < 0 || row >= NSInteger(_model.count))
+		return;
+	std::string commit = [_model commitAtRow:row].id;
+	[HistoryActions addCommitItemsTo:menu git:_git commonDir:_commonDir commit:commit];
+	for(auto const& worktree : _model.snapshot.worktrees) // worktrees on this commit
+	{
+		if(worktree.head != commit || worktree.bare)
+			continue;
+		[menu addItem:NSMenuItem.separatorItem];
+		[HistoryActions addWorktreeItemsTo:menu path:to_ns(worktree.path) worktrees:_model.snapshot.worktrees];
+	}
+}
+
+// Tests: what the user would see.
+- (HistoryModel*)model           { return _model; }
+- (NSTableView*)tableView        { return _tableView; }
+- (std::string)topVisibleCommit  { return _topCommit; }
 
 // MARK: - Table
 

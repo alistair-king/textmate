@@ -2,6 +2,7 @@
 #import "HistoryLogStream.h"
 #import <os/log.h>
 #import <ns/ns.h>
+#import "../../Compare/src/compare_watch.h"
 #include <map>
 
 @implementation HistoryModel
@@ -20,6 +21,7 @@
 	BOOL _haveSnapshot;
 	NSUInteger _searches;
 	NSUInteger _detailReads;
+	compare::folder_watch_t _watch;
 	CFAbsoluteTime _started;
 }
 
@@ -60,6 +62,11 @@
 
 - (void)reload
 {
+	[self readSnapshotIfChanged:NO];
+}
+
+- (void)readSnapshotIfChanged:(BOOL)onlyIfChanged
+{
 	NSUInteger generation = ++_generation;
 	NSString* git = _git, *commonDir = _commonDir;
 	__weak HistoryModel* weakSelf = self;
@@ -70,6 +77,8 @@
 			HistoryModel* model = weakSelf;
 			if(!model || model->_generation != generation)
 				return; // superseded by a later reload
+			if(onlyIfChanged && (!ok || (model->_haveSnapshot && *snapshot == model->_snapshot)))
+				return; // unchanged, or caught mid-update: a later event reads it again
 			if(!ok)
 				return [model failWithError:@"Could not read the repository’s branches and worktrees."];
 			model->_snapshot = *snapshot;
@@ -77,6 +86,34 @@
 			[model.delegate historyModelDidReadSnapshot:model];
 			[model restart];
 		});
+	});
+}
+
+// MARK: - Watching
+
+// Changes that can move a ref or a worktree; objects, logs, the index and lock files can't.
+static BOOL IsRefChange (NSString* path, NSString* commonDir)
+{
+	NSString* prefix = [commonDir stringByAppendingString:@"/"];
+	if(![path hasPrefix:prefix] || [path hasSuffix:@".lock"])
+		return NO;
+	NSString* relative = [path substringFromIndex:prefix.length];
+	if([relative isEqualToString:@"HEAD"] || [relative isEqualToString:@"packed-refs"] || [relative isEqualToString:@"config"] || [relative hasPrefix:@"refs/"])
+		return YES;
+	return [relative hasPrefix:@"worktrees/"] && ([relative.lastPathComponent isEqualToString:@"HEAD"] || relative.pathComponents.count == 2); // a worktree's HEAD, or its folder added or removed
+}
+
+- (void)startWatching
+{
+	NSString* commonDir = _commonDir;
+	__weak HistoryModel* weakSelf = self;
+	NSArray* excluded = @[ [commonDir stringByAppendingPathComponent:@"objects"], [commonDir stringByAppendingPathComponent:@"logs"] ];
+	_watch.start(@[ commonDir ], excluded, 0.2, ^(NSArray<NSString*>* paths){
+		for(NSString* path in paths)
+		{
+			if(IsRefChange(path, commonDir))
+				return [weakSelf readSnapshotIfChanged:YES];
+		}
 	});
 }
 
@@ -270,7 +307,10 @@ static NSArray<NSNumber*>* KindNumbers (std::set<history::ref_kind_t> const& kin
 	history::filter_t filter;
 	NSDictionary* saved = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kFiltersKey] objectForKey:commonDir];
 	if(![saved isKindOfClass:NSDictionary.class])
+	{
+		filter.hidden_kinds = { history::ref_kind_t::remote }; // a repository can have tens of thousands
 		return filter;
+	}
 	for(NSString* name in saved[@"hidden"])
 		filter.hidden.insert(to_s(name));
 	for(NSNumber* kind in saved[@"hiddenKinds"])

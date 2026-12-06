@@ -1,5 +1,6 @@
 #import "HistorySidebar.h"
 #import "git_repository.h"
+#import "HistoryActions.h"
 #import <ns/ns.h>
 #include <map>
 
@@ -11,6 +12,7 @@ static NSInteger const kWorktreeSection = -1; // the other sections are ref_kind
 @property (nonatomic) NSInteger section;
 @property (nonatomic) NSString* detail;
 @property (nonatomic) NSString* toolTip;
+@property (nonatomic) NSString* path;     // a worktree's folder
 @property (nonatomic) BOOL commit;        // NO for a tag on a tree or blob
 @property (nonatomic) NSArray<HistorySidebarItem*>* children; // sections only
 @end
@@ -110,6 +112,7 @@ static NSInteger const kWorktreeSection = -1; // the other sections are ref_kind
 		HistorySidebarItem* item = [HistorySidebarItem new];
 		item.title   = to_ns(worktree.path).lastPathComponent;
 		item.toolTip = to_ns(worktree.path).stringByAbbreviatingWithTildeInPath;
+		item.path    = to_ns(worktree.path);
 		item.section = kWorktreeSection;
 		item.commit  = !worktree.head.empty();
 		if(!worktree.branch.empty())
@@ -146,7 +149,7 @@ static NSInteger const kWorktreeSection = -1; // the other sections are ref_kind
 	[_outlineView reloadData];
 	for(HistorySidebarItem* item in _sections)
 	{
-		if(item.section != NSInteger(history::ref_kind_t::tag))
+		if(item.section != NSInteger(history::ref_kind_t::tag) && item.section != NSInteger(history::ref_kind_t::remote)) // can be long
 			[_outlineView expandItem:item];
 	}
 	_countedBase = "";
@@ -274,8 +277,12 @@ static NSInteger const kWorktreeSection = -1; // the other sections are ref_kind
 {
 	[menu removeAllItems];
 	HistorySidebarItem* item = [_outlineView itemAtRow:_outlineView.clickedRow];
+	if(item.path)
+		[HistoryActions addWorktreeItemsTo:menu path:item.path worktrees:_snapshot.worktrees];
 	if(!item.commit || (![item.key hasPrefix:@"refs/heads/"] && ![item.key hasPrefix:@"refs/remotes/"]))
 		return;
+	if(menu.numberOfItems)
+		[menu addItem:NSMenuItem.separatorItem];
 	NSMenuItem* menuItem = [menu addItemWithTitle:@"Use as Base Branch" action:@selector(useAsBase:) keyEquivalent:@""];
 	menuItem.target = self;
 	menuItem.representedObject = item.key;

@@ -71,9 +71,12 @@ namespace history {
 	bool read_snapshot (NSString* git, NSString* commonDir, snapshot_t* snapshot)
 	{
 		std::string worktrees = Git(git, commonDir, { "worktree", "list", "--porcelain", "-z" });
-		std::string refs      = Git(git, commonDir, { "for-each-ref", std::string("--format=") + ref_format, "refs/heads", "refs/remotes", "refs/tags" });
-		if(worktrees == NULL_STR || refs == NULL_STR)
+		// Only tags are peeled: peeling reads each ref's object, slow with tens of thousands of remote branches.
+		std::string branches  = Git(git, commonDir, { "for-each-ref", std::string("--format=") + unpeeled_ref_format, "refs/heads", "refs/remotes" });
+		std::string tags      = Git(git, commonDir, { "for-each-ref", std::string("--format=") + ref_format, "refs/tags" });
+		if(worktrees == NULL_STR || branches == NULL_STR || tags == NULL_STR)
 			return false;
+		std::string refs = branches + tags;
 		std::vector<std::string> remoteHeads;
 		snapshot->worktrees = parse_worktrees(worktrees);
 		snapshot->refs      = parse_refs(refs, &remoteHeads);
@@ -87,16 +90,21 @@ namespace history {
 		return output != NULL_STR && parse_left_right(output, ahead, behind);
 	}
 
+	bool read_message (NSString* git, NSString* commonDir, std::string const& commit, std::string* message)
+	{
+		std::string output = Git(git, commonDir, { "log", "-1", "--format=%B", commit, "--" });
+		if(output == NULL_STR)
+			return false;
+		while(!output.empty() && output.back() == '\n')
+			output.pop_back();
+		*message = output;
+		return true;
+	}
+
 	commit_detail_t read_commit_detail (NSString* git, NSString* commonDir, commit_t const& commit)
 	{
 		commit_detail_t detail;
-		std::string message = Git(git, commonDir, { "log", "-1", "--format=%B", commit.id, "--" });
-		if((detail.message_available = message != NULL_STR))
-		{
-			while(!message.empty() && message.back() == '\n')
-				message.pop_back();
-			detail.message = message;
-		}
+		detail.message_available = read_message(git, commonDir, commit.id, &detail.message);
 
 		// Against the first parent, for merges too: a single-commit diff-tree of a merge lists nothing.
 		std::vector<std::string> range = commit.parents.empty() ? std::vector<std::string>{ "--root", commit.id } : std::vector<std::string>{ commit.parents.front(), commit.id };

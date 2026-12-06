@@ -42,6 +42,9 @@ namespace history {
 		bool files_available   = false;   // false when the trees are missing (partial clone)
 		bool counts_available  = false;   // false when blobs are missing: no +/− counts, and renames show as D and A
 	};
+	// A commit's full message, without trailing newlines; false when git fails.
+	bool read_message (NSString* git, NSString* commonDir, std::string const& commit, std::string* message);
+
 	commit_detail_t read_commit_detail (NSString* git, NSString* commonDir, commit_t const& commit);
 
 	// Commits matching `text` (fixed string, ignoring case) in the history of

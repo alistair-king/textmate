@@ -5,6 +5,9 @@
 
 #import "../src/HistoryWindowController.h"
 #import "../src/HistoryCommitView.h"
+#import "../src/HistoryModel.h"
+#import "../src/HistoryActions.h"
+#import "../../Compare/src/compare_url.h"
 #include <cstdio>
 
 static int failures = 0;
@@ -68,6 +71,136 @@ static void CheckLayout (char const* when)
 	RunFor(0.2);
 }
 
+static NSString* Git (NSArray* arguments, NSString* folder)
+{
+	NSTask* task = [NSTask new];
+	task.executableURL = [NSURL fileURLWithPath:@HISTORY_TEST_GIT];
+	task.arguments = [@[ @"-C", folder ] arrayByAddingObjectsFromArray:arguments];
+	NSMutableDictionary* environment = [NSProcessInfo.processInfo.environment mutableCopy];
+	[environment addEntriesFromDictionary:@{ @"GIT_AUTHOR_NAME": @"t", @"GIT_AUTHOR_EMAIL": @"t@t", @"GIT_COMMITTER_NAME": @"t", @"GIT_COMMITTER_EMAIL": @"t@t", @"GIT_CONFIG_GLOBAL": @"/dev/null" }];
+	task.environment = environment;
+	NSPipe* output = [NSPipe pipe];
+	task.standardOutput = output;
+	task.standardError = [NSFileHandle fileHandleWithNullDevice];
+	[task launchAndReturnError:nil];
+	NSData* data = [output.fileHandleForReading readDataToEndOfFile];
+	[task waitUntilExit];
+	return task.terminationStatus == 0 ? [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : nil;
+}
+
+// 300 commits on main, and a second worktree.
+static NSString* Fixture ()
+{
+	char real[PATH_MAX];
+	NSString* folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"history-window-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	[NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+	folder = @(realpath(folder.fileSystemRepresentation, real));
+	NSString* repo = [folder stringByAppendingPathComponent:@"repo"];
+	[NSFileManager.defaultManager createDirectoryAtPath:repo withIntermediateDirectories:YES attributes:nil error:nil];
+	CHECK(Git(@[ @"init", @"-q", @"-b", @"main" ], repo) != nil);
+	NSMutableString* stream = [NSMutableString string];
+	for(int i = 1; i <= 300; ++i)
+		[stream appendFormat:@"commit refs/heads/main\nmark :%d\ncommitter T <t@t> %d +0000\ndata <<END\ncommit %d\nEND\n%@\n", i, 1700000000 + i, i, i > 1 ? [NSString stringWithFormat:@"from :%d\n", i - 1] : @""];
+	NSTask* import = [NSTask new];
+	import.executableURL = [NSURL fileURLWithPath:@HISTORY_TEST_GIT];
+	import.arguments = @[ @"-C", repo, @"fast-import", @"--quiet" ];
+	NSPipe* input = [NSPipe pipe];
+	import.standardInput = input;
+	[import launchAndReturnError:nil];
+	[input.fileHandleForWriting writeData:[stream dataUsingEncoding:NSUTF8StringEncoding]];
+	[input.fileHandleForWriting closeFile];
+	[import waitUntilExit];
+	CHECK(Git(@[ @"reset", @"-q", @"--hard", @"main" ], repo) != nil);
+	CHECK(Git(@[ @"worktree", @"add", @"-q", @"-b", @"other", @"../other", @"main~100" ], repo) != nil);
+	return repo;
+}
+
+static NSInteger TopVisibleRow (NSTableView* tableView)
+{
+	return [tableView rowAtPoint:NSMakePoint(0, NSMinY(tableView.visibleRect) + tableView.enclosingScrollView.contentView.contentInsets.top + 1)];
+}
+
+// A commit made in a terminal shows up; the selected commit stays selected and the top row stays on top.
+static void CheckLiveUpdate (NSString* repo)
+{
+	NSString* commonDir = [repo stringByAppendingPathComponent:@".git"];
+	HistoryWindowController* controller = [[HistoryWindowController alloc] initWithGit:@HISTORY_TEST_GIT commonDir:commonDir name:@"repo" worktree:repo];
+	[controller.window setFrame:NSMakeRect(100, 100, 1100, 720) display:YES];
+	[controller showWindow:nil];
+	HistoryModel* model = controller.model;
+	NSTableView* tableView = controller.tableView;
+	NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+	while(!model.finished && deadline.timeIntervalSinceNow > 0)
+	{
+		[model loadMore];
+		RunFor(0.05);
+	}
+	CHECK(model.count == 300);
+	RunFor(0.5);
+
+	NSClipView* clipView = tableView.enclosingScrollView.contentView;
+	[clipView scrollToPoint:NSMakePoint(0, NSMinY([tableView rectOfRow:30]) - clipView.contentInsets.top)];
+	[tableView.enclosingScrollView reflectScrolledClipView:clipView];
+	[tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:40] byExtendingSelection:NO];
+	RunFor(0.3);
+	CHECK(TopVisibleRow(tableView) == 30);
+	std::string top = [model commitAtRow:30].id, selected = [model commitAtRow:40].id;
+	CHECK(controller.topVisibleCommit == top);
+
+	CHECK(Git(@[ @"commit", @"-q", @"--allow-empty", @"-m", @"made in a terminal" ], repo) != nil);
+	deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while(!(model.finished && model.count == 301) && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	RunFor(0.5);
+	CHECK(model.count == 301);
+	CHECK(model.count > 0 && [model commitAtRow:0].subject == "made in a terminal");
+	CHECK(tableView.selectedRow == 41 && [model commitAtRow:tableView.selectedRow].id == selected);
+	CHECK(TopVisibleRow(tableView) == 31 && [model commitAtRow:TopVisibleRow(tableView)].id == top);
+	[controller.window close];
+	RunFor(0.2);
+}
+
+// Every menu action, reported to the test handler instead of performed.
+static void CheckActions (NSString* repo)
+{
+	NSString* commonDir = [repo stringByAppendingPathComponent:@".git"];
+	NSString* other = [repo.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"other"];
+	NSMutableArray* performed = [NSMutableArray array];
+	HistoryActions.handler = ^(NSString* action, id argument){ [performed addObject:@[ action, argument ]]; };
+
+	NSString* head = Git(@[ @"rev-parse", @"HEAD" ], repo);
+	NSMenu* menu = [NSMenu new];
+	[HistoryActions addCommitItemsTo:menu git:@HISTORY_TEST_GIT commonDir:commonDir commit:head.UTF8String];
+	std::vector<history::worktree_t> worktrees = { { repo.UTF8String, head.UTF8String, "refs/heads/main" }, { other.UTF8String, "", "refs/heads/other" }, { "/gone", "", "", false, false, false, true } };
+	[HistoryActions addWorktreeItemsTo:menu path:repo worktrees:worktrees];
+
+	NSMutableArray* titles = [NSMutableArray array];
+	for(NSMenuItem* item in menu.itemArray)
+		[titles addObject:item.title];
+	CHECK([titles isEqualToArray:(@[ @"Copy Hash", @"Copy Message", @"Open “repo” in TextMate", @"Reveal “repo” in Finder", @"Compare “repo” With" ])]);
+	NSMenu* compare = menu.itemArray.lastObject.submenu;
+	CHECK(compare.numberOfItems == 1 && [[compare itemAtIndex:0].title isEqualToString:@"other (other)"]); // not itself, not a prunable one
+
+	NSMutableArray* items = [menu.itemArray mutableCopy];
+	[items removeLastObject];
+	[items addObject:[compare itemAtIndex:0]];
+	for(NSMenuItem* item in items)
+		[NSApp sendAction:item.action to:item.target from:item];
+
+	NSURL* folder = [NSURL fileURLWithPath:repo isDirectory:YES];
+	NSArray* expected = @[
+		@[ @"copy", head ],
+		@[ @"copy", @"made in a terminal" ],
+		@[ @"open", @[ folder ] ],
+		@[ @"reveal", @[ folder ] ],
+		@[ @"compare", @[ compare::url(repo, other) ] ],
+	];
+	CHECK([performed isEqualToArray:expected]);
+	if(![performed isEqualToArray:expected])
+		printf("performed: %s\n", performed.description.UTF8String);
+	HistoryActions.handler = nil;
+}
+
 int main (int argc, char const* argv[])
 {
 	@autoreleasepool {
@@ -76,6 +209,10 @@ int main (int argc, char const* argv[])
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 		CheckLayout("first open");
 		CheckLayout("reopened");
+		NSString* repo = Fixture();
+		CheckLiveUpdate(repo);
+		CheckActions(repo);
+		[NSFileManager.defaultManager removeItemAtPath:repo.stringByDeletingLastPathComponent error:nil];
 		[NSUserDefaults.standardUserDefaults removePersistentDomainForName:NSProcessInfo.processInfo.processName];
 	}
 	if(!failures)

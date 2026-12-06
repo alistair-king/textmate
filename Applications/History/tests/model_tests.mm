@@ -13,7 +13,7 @@ static int failures = 0;
 #define CHECK(expr) do { if(!(expr)) { fprintf(stderr, "%s:%d: Assertion failed: %s\n", __FILE__, __LINE__, #expr); ++failures; } } while(false)
 
 @interface ModelObserver : NSObject <HistoryModelDelegate>
-@property (nonatomic) NSUInteger loads, reloads;
+@property (nonatomic) NSUInteger loads, reloads, snapshots;
 @property (nonatomic) BOOL finished;
 @property (nonatomic) NSString* error;
 @property (nonatomic) CFAbsoluteTime firstRows;
@@ -22,6 +22,7 @@ static int failures = 0;
 @implementation ModelObserver
 - (void)historyModelDidReadSnapshot:(HistoryModel*)model
 {
+	++_snapshots;
 }
 
 - (void)historyModel:(HistoryModel*)model didLoadRowsFrom:(NSUInteger)first
@@ -305,7 +306,9 @@ static void TestDetailParents (NSString* commonDir)
 static void TestSavedFilters ()
 {
 	NSString* repository = [@"/nonexistent/" stringByAppendingString:NSUUID.UUID.UUIDString];
-	CHECK([HistoryModel savedFilterForRepository:repository] == history::filter_t());
+	history::filter_t unsaved; // remote branches hidden until shown
+	unsaved.hidden_kinds = { history::ref_kind_t::remote };
+	CHECK([HistoryModel savedFilterForRepository:repository] == unsaved);
 	history::filter_t filter;
 	filter.hidden = { "refs/heads/x", "/some/worktree" };
 	filter.hidden_kinds = { history::ref_kind_t::tag };
@@ -314,11 +317,64 @@ static void TestSavedFilters ()
 	filter.base = "refs/heads/develop";
 	[HistoryModel saveFilter:filter forRepository:repository];
 	CHECK([HistoryModel savedFilterForRepository:repository] == filter);
-	CHECK([HistoryModel savedFilterForRepository:@"/another"] == history::filter_t());
+	CHECK([HistoryModel savedFilterForRepository:@"/another"] == unsaved);
+
+	history::filter_t everything; // showing them all is remembered too
+	[HistoryModel saveFilter:everything forRepository:repository];
+	CHECK([HistoryModel savedFilterForRepository:repository] == everything);
 
 	NSMutableDictionary* filters = [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"HistoryFilters"] mutableCopy];
 	[filters removeObjectForKey:repository];
 	[NSUserDefaults.standardUserDefaults setObject:filters forKey:@"HistoryFilters"];
+}
+
+// Changes made with git elsewhere show up; changes that move no ref restart nothing.
+// Changes the fixture, so it runs last.
+static void TestWatching (NSString* commonDir)
+{
+	NSString* repo = commonDir.stringByDeletingLastPathComponent;
+	ModelObserver* observer = [ModelObserver new];
+	HistoryModel* model = [[HistoryModel alloc] initWithGit:@HISTORY_TEST_GIT commonDir:commonDir queue:dispatch_get_main_queue()];
+	model.delegate = observer;
+	model.pageSize = 100000;
+	[model reload];
+	[model startWatching];
+	CHECK(RunUntil(20, ^{ return observer.finished; }));
+	NSUInteger count = model.count;
+	RunUntil(0.5, ^{ return NO; }); // FSEvents may report the fixture's own creation
+
+	// A ref that doesn't move (HEAD rewritten as it was): read, but no restart.
+	NSUInteger generation = model.generation, snapshots = observer.snapshots, reloads = observer.reloads;
+	NSString* head = [commonDir stringByAppendingPathComponent:@"HEAD"];
+	[[NSString stringWithContentsOfFile:head encoding:NSUTF8StringEncoding error:nil] writeToFile:head atomically:NO encoding:NSUTF8StringEncoding error:nil];
+	CHECK(RunUntil(5, ^{ return (BOOL)(model.generation > generation); }));
+	RunUntil(0.5, ^{ return NO; });
+	CHECK(observer.snapshots == snapshots && observer.reloads == reloads);
+
+	// A file that can't move a ref: not even read.
+	generation = model.generation;
+	[@"x" writeToFile:[commonDir stringByAppendingPathComponent:@"description"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
+	RunUntil(1, ^{ return NO; });
+	CHECK(model.generation == generation);
+
+	// A new branch.
+	CHECK(Git(@[ @"branch", @"watched", @"main~3" ], repo) != nil);
+	std::string watched = Git(@[ @"rev-parse", @"main~3" ], repo).UTF8String;
+	CHECK(RunUntil(5, ^{ return (BOOL)(observer.snapshots > snapshots && model.count == count); }));
+	CHECK(RunUntil(5, ^{ return (BOOL)(LabelTexts(model, watched) == std::vector<std::string>({ "watched" })); }));
+
+	// A new commit on the checked-out branch.
+	snapshots = observer.snapshots;
+	CHECK(Git(@[ @"commit", @"-q", @"--allow-empty", @"-m", @"made elsewhere" ], repo) != nil);
+	CHECK(RunUntil(5, ^{ return (BOOL)(observer.snapshots > snapshots && model.count == count + 1); }));
+	NSInteger row = [model rowForCommit:Git(@[ @"rev-parse", @"HEAD" ], repo).UTF8String]; // not row 0: topic and side are dated 2027
+	CHECK(row >= 0 && [model commitAtRow:row].subject == "made elsewhere");
+
+	// A new worktree.
+	snapshots = observer.snapshots;
+	CHECK(Git(@[ @"worktree", @"add", @"-q", @"--detach", @"../added", @"main~20" ], repo) != nil);
+	std::string added = Git(@[ @"rev-parse", @"main~20" ], repo).UTF8String;
+	CHECK(RunUntil(5, ^{ return (BOOL)(LabelTexts(model, added) == std::vector<std::string>({ "added" })); }));
 }
 
 static BOOL GitRunningFor (NSString* commonDir)
@@ -349,12 +405,13 @@ static size_t ResidentBytes ()
 	return task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS ? info.resident_size : 0;
 }
 
-static int Benchmark (NSString* commonDir)
+static int Benchmark (NSString* commonDir, history::filter_t const& filter, char const* label)
 {
 	size_t before = ResidentBytes();
 	ModelObserver* observer = [ModelObserver new];
 	HistoryModel* model = [[HistoryModel alloc] initWithGit:@HISTORY_TEST_GIT commonDir:commonDir queue:dispatch_get_main_queue()];
 	model.delegate = observer;
+	model.filter = filter;
 	CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
 	[model reload];
 	RunUntil(600, ^{ return (BOOL)(model.count >= 1000 || observer.finished); });
@@ -366,7 +423,7 @@ static int Benchmark (NSString* commonDir)
 			break;
 	}
 	CFAbsoluteTime end = CFAbsoluteTimeGetCurrent();
-	printf("%s\n  first %lu rows: %.0f ms\n  %lu rows%s: %.0f ms, %d columns wide, +%.0f MB resident\n", commonDir.UTF8String,
+	printf("%s, %s\n  first %lu rows: %.0f ms\n  %lu rows%s: %.0f ms, %d columns wide, +%.0f MB resident\n", commonDir.UTF8String, label,
 		(unsigned long)MIN(model.count, (NSUInteger)1000), (first - start) * 1000, (unsigned long)model.count, observer.finished ? " (all)" : "", (end - start) * 1000, model.graphWidth, (ResidentBytes() - before) / 1e6);
 	return observer.error ? 1 : 0;
 }
@@ -375,7 +432,11 @@ int main (int argc, char const* argv[])
 {
 	@autoreleasepool {
 		if(argc == 3 && strcmp(argv[1], "--benchmark") == 0)
-			return Benchmark(@(argv[2]));
+		{
+			history::filter_t defaults; // as for a repository opened the first time
+			defaults.hidden_kinds = { history::ref_kind_t::remote };
+			return Benchmark(@(argv[2]), { }, "everything shown") | Benchmark(@(argv[2]), defaults, "remote branches hidden");
+		}
 
 		NSString* commonDir = Fixture();
 		TestPagingAndLabels(commonDir);
@@ -385,6 +446,7 @@ int main (int argc, char const* argv[])
 		TestSearch(commonDir);
 		TestSavedFilters();
 		TestDetailParents(commonDir);
+		TestWatching(commonDir);
 		[NSFileManager.defaultManager removeItemAtPath:commonDir.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent error:nil];
 	}
 	if(!failures)

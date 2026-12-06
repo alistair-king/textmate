@@ -55,6 +55,7 @@ namespace history {
 	}
 
 	char const* const ref_format = "%(refname)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)%00%(symref)%00%(upstream)%00%(upstream:track,nobracket)";
+	char const* const unpeeled_ref_format = "%(refname)%00%(objecttype)%00%(objectname)%00%00%00%(symref)%00%(upstream)%00%(upstream:track,nobracket)";
 
 	std::string ref_t::short_name () const
 	{

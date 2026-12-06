@@ -1,7 +1,7 @@
 # History: a Git branch and worktree visualizer
 
 **Date:** 2026-12-06
-**Status:** approved 2026-12-06; phases 0–4 done, phase 5 built and awaiting review
+**Status:** approved 2026-12-06; phases 0–7 done; the large-repository benchmark is open
 **Branch:** `feature/history`
 
 ## Why
@@ -285,7 +285,7 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
     (counts for each option on a fixture with a merge, search, superseded
     searches, saved filters).
 
-- **Phase 5, 2026-12-06:** built, awaiting review in the running app.
+- **Phase 5, 2026-12-06:** done; confirmed by the user in the running app.
   - `HistoryCommitView` (below the graph, resizable) shows the message, author,
     committer when different, the full hash, parents as links, and the
     changed files against the first parent with +/− counts, renames as
@@ -300,6 +300,43 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
     `history-model`), and the search bar taking the graph's height (the bar
     now hugs vertically). `history-window` opens the window offscreen and
     checks every pane's frame, first open and reopened.
+
+- **Phase 6, 2026-12-06:** done; confirmed by the user in the running app.
+  - The model watches the common Git folder with `compare::folder_watch_t`
+    (0.2 s latency, `objects/` and `logs/` excluded). Only `HEAD`,
+    `packed-refs`, `config`, `refs/…` and `worktrees/<name>[/HEAD]` count, and
+    never `.lock` files. It then rereads the snapshot and restarts the graph
+    only if the snapshot differs (`snapshot_t` compares field by field).
+  - The window keeps the selected commit and the top visible commit by hash
+    through every restart (live updates and filter changes); a kept selection
+    that is gone is dropped quietly.
+  - `HistoryActions`: Copy Hash, Copy Message (`read_message`), Open in
+    TextMate (the enclosing TextMate.app, else the installed one), Reveal in
+    Finder, and Compare With ▸ every other non-prunable worktree through
+    `compare::url` and the sibling Compare.app. In the graph's context menu
+    (worktrees whose HEAD is that commit) and on the sidebar's worktree rows.
+  - Fixed on the way: a clicked parent that needed more history never got
+    selected (the pending hash was cleared before it was looked up).
+  - Tests: `history-model` (a branch, a commit and `git worktree add` show
+    up; an unchanged HEAD restarts nothing; an unrelated file isn't read) and
+    `history-window` (on a fixture: a terminal commit keeps the selection and
+    top row; every action reports the right string or URL). Removing the
+    watcher, the top-row restore or the selection restore each fails it.
+
+- **Phase 7, 2026-12-06:** done. `docs/history.md` (use, then development:
+  files, tests, signing), a History section in
+  `docs/manual-test-checklist.md`, and a line in `README.md`. The menu text
+  (**Window → Repository History**) was settled in phase 0.
+
+- **After phase 7, 2026-12-06: many remote branches.** The user works in
+  repositories with about 50,000 branches. Remote branches now start hidden
+  (and their section collapsed) in a repository without saved choices.
+  Branches and remote branches are listed without peeling, which read every
+  ref's object: only tags are peeled, in a second `for-each-ref`. Measured on
+  this repository plus 50,000 remote branches (debug build with ASan,
+  `history_model_tests --benchmark`): first 1,000 rows 667 ms before; after,
+  428 ms with everything shown and 337 ms with remote branches hidden.
+  Reading the refs alone went from 389 ms to about 100 ms.
 
 ## Risks
 

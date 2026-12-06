@@ -1,4 +1,4 @@
-add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm src/history_graph.cc src/history_filter.cc src/HistoryModel.mm src/HistoryGraphView.mm src/HistorySidebar.mm src/HistoryCommitView.mm)
+add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm src/history_graph.cc src/history_filter.cc src/HistoryModel.mm src/HistoryGraphView.mm src/HistorySidebar.mm src/HistoryCommitView.mm src/HistoryActions.mm)
 # OakSystem, Preferences and settings: TextMate's support folder and settings,
 # as Compare uses them, so Git is found as TextMate finds it (TM_GIT).
 target_link_libraries(History PRIVATE
@@ -91,7 +91,7 @@ if(BUILD_TESTING)
     add_test(NAME history-model COMMAND history_model_tests)
 
     # The window's layout, offscreen on this repository.
-    add_executable(history_window_tests tests/window_tests.mm src/HistoryWindowController.mm src/HistoryModel.mm src/HistoryLogStream.mm src/git_repository.mm src/git_parse.cc src/history_graph.cc src/history_filter.cc src/HistoryGraphView.mm src/HistorySidebar.mm src/HistoryCommitView.mm)
+    add_executable(history_window_tests tests/window_tests.mm src/HistoryWindowController.mm src/HistoryModel.mm src/HistoryLogStream.mm src/git_repository.mm src/git_parse.cc src/history_graph.cc src/history_filter.cc src/HistoryGraphView.mm src/HistorySidebar.mm src/HistoryCommitView.mm src/HistoryActions.mm)
     target_compile_definitions(history_window_tests PRIVATE HISTORY_TEST_GIT="${HISTORY_TEST_GIT_EXECUTABLE}" HISTORY_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     target_link_libraries(history_window_tests PRIVATE io ns text ${TEXTMATE_DEBUG_LIBS} "-framework Cocoa")
     add_test(NAME history-window COMMAND history_window_tests)

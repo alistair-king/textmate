@@ -19,6 +19,8 @@ namespace history {
 		bool detached = false;
 		bool locked   = false;
 		bool prunable = false; // its folder is gone
+
+		bool operator== (worktree_t const&) const = default;
 	};
 
 	// `git worktree list --porcelain -z`
@@ -38,12 +40,17 @@ namespace history {
 		int ahead = 0, behind = 0; // against the upstream
 
 		std::string short_name () const; // main, origin/main, v1
+
+		bool operator== (ref_t const&) const = default;
 	};
 
 	// Format and parser for `git for-each-ref --format=<ref_format> refs/heads refs/remotes refs/tags`.
 	// Symbolic refs (a remote's HEAD) are not listed; `remote_heads` gets what they point to,
 	// e.g. refs/remotes/origin/main, in order.
 	extern char const* const ref_format;
+	// The same fields without peeling, which reads every ref's object: for
+	// branches and remote branches, which can't be annotated tags.
+	extern char const* const unpeeled_ref_format;
 	std::vector<ref_t> parse_refs (std::string const& output, std::vector<std::string>* remote_heads = nullptr);
 
 	// The branch others are compared with: a remote's default branch (origin's
@@ -56,6 +63,8 @@ namespace history {
 		std::vector<worktree_t> worktrees;
 		std::vector<ref_t> refs;  // branches, remote-tracking branches, tags
 		std::string base;         // full name of the default base branch; may be empty
+
+		bool operator== (snapshot_t const&) const = default;
 	};
 
 	struct commit_t

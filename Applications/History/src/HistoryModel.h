@@ -39,6 +39,10 @@ namespace history {
 
 // Reads the snapshot (refs, worktrees) and starts the history again.
 - (void)reload;
+// Watches the Git folder (HEAD, refs, packed-refs, config, worktrees' HEADs):
+// after a change, reads the snapshot again and, if it differs, starts the
+// history again. Stops with the model.
+- (void)startWatching;
 // The table shows up to `row`: read more if that is near the end of what is loaded.
 - (void)showingRow:(NSUInteger)row;
 // Reads the next page, if there is one and none is on its way.
@@ -46,7 +50,8 @@ namespace history {
 
 // What is shown. Setting a different filter starts the history again from the same snapshot.
 @property (nonatomic) history::filter_t filter;
-// Filters are remembered per repository (common Git folder).
+// Filters are remembered per repository (common Git folder). A repository
+// without one starts with remote branches hidden.
 + (history::filter_t)savedFilterForRepository:(NSString*)commonDir;
 + (void)saveFilter:(history::filter_t const&)filter forRepository:(NSString*)commonDir;
 
