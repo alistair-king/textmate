@@ -196,6 +196,8 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 - (void)historyModelDidReadSnapshot:(HistoryModel*)model
 {
 	[_sidebar setSnapshot:model.snapshot];
+	if(_searchText) // refs moved: commits may have come or gone
+		[self startSearch:_searchText thenFind:NO];
 }
 
 - (void)historyModel:(HistoryModel*)model didLoadRowsFrom:(NSUInteger)first
@@ -364,8 +366,10 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	__weak HistoryWindowController* weakSelf = self;
 	[_model readDetailOf:commit completion:^(history::commit_detail_t const& detail, std::vector<bool> const& parentsInView){
 		HistoryWindowController* controller = weakSelf;
-		if(controller)
-			[controller->_commitView showCommit:&commit detail:&detail parents:[controller parentsOf:commit inView:&parentsInView]];
+		NSInteger selected = controller ? controller->_tableView.selectedRow : -1;
+		if(selected < 0 || selected >= NSInteger(controller->_model.count) || [controller->_model commitAtRow:selected].id != commit.id)
+			return; // deselected, or another commit selected since
+		[controller->_commitView showCommit:&commit detail:&detail parents:[controller parentsOf:commit inView:&parentsInView]];
 	}];
 }
 
@@ -454,8 +458,8 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	__weak HistoryWindowController* weakSelf = self;
 	[_model search:text completion:^(std::set<std::string> const& matches){
 		HistoryWindowController* controller = weakSelf;
-		if(!controller)
-			return;
+		if(!controller || ![controller->_searchText isEqualToString:text])
+			return; // cleared since (a new search supersedes this one in the model)
 		controller->_matches   = matches;
 		controller->_searching = NO;
 		[controller updateStatus];

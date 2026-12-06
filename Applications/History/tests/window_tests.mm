@@ -201,6 +201,65 @@ static void CheckActions (NSString* repo)
 	HistoryActions.handler = nil;
 }
 
+static NSString* StatusText (NSView* content)
+{
+	NSTextField* status = (NSTextField*)Find(content, [](NSView* v){ return [v isKindOfClass:NSTextField.class] && ![v isKindOfClass:NSSearchField.class] && [((NSTextField*)v).stringValue containsString:@"commit"] && !((NSTextField*)v).editable; });
+	return status.stringValue ?: @"";
+}
+
+// Results arriving after the user moved on: a search after a live update, a
+// cleared search, a deselected commit.
+static void CheckStaleResults (NSString* repo)
+{
+	NSString* commonDir = [repo stringByAppendingPathComponent:@".git"];
+	HistoryWindowController* controller = [[HistoryWindowController alloc] initWithGit:@HISTORY_TEST_GIT commonDir:commonDir name:@"repo" worktree:repo];
+	[controller.window setFrame:NSMakeRect(100, 100, 1100, 720) display:YES];
+	[controller showWindow:nil];
+	HistoryModel* model = controller.model;
+	NSTableView* tableView = controller.tableView;
+	NSView* content = controller.window.contentView;
+	NSSearchField* search = (NSSearchField*)Find(content, [](NSView* v){ return [v isKindOfClass:NSSearchField.class]; });
+	HistoryCommitView* detail = (HistoryCommitView*)Find(content, [](NSView* v){ return [v isKindOfClass:HistoryCommitView.class]; });
+	NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+	while(!model.finished && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	RunFor(0.3);
+
+	// 1. A search with no matches, then a matching commit made elsewhere: Return finds it.
+	search.stringValue = @"appears later";
+	[search sendAction:search.action to:search.target];
+	RunFor(1);
+	CHECK([StatusText(content) hasSuffix:@"no matches"]);
+	CHECK(Git(@[ @"commit", @"-q", @"--allow-empty", @"-m", @"appears later" ], repo) != nil);
+	deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while(!(model.finished && model.count == 302) && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	RunFor(1);
+	CHECK([StatusText(content) hasSuffix:@"1 match"]);
+	[search sendAction:search.action to:search.target];
+	RunFor(0.5);
+	CHECK(tableView.selectedRow == 0 && [model commitAtRow:0].subject == "appears later");
+
+	// 2. A search cleared before its results arrive: they move nothing.
+	[tableView deselectAll:nil];
+	search.stringValue = @"commit 1";
+	[search sendAction:search.action to:search.target];
+	search.stringValue = @"";
+	[search sendAction:search.action to:search.target];
+	RunFor(1);
+	CHECK(tableView.selectedRow == -1);
+	CHECK(![StatusText(content) containsString:@"match"]);
+
+	// 3. A commit deselected before its detail arrives: the pane stays empty.
+	[tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:5] byExtendingSelection:NO];
+	[tableView deselectAll:nil];
+	RunFor(1);
+	CHECK([detail.string isEqualToString:@"No commit selected"]);
+
+	[controller.window close];
+	RunFor(0.2);
+}
+
 int main (int argc, char const* argv[])
 {
 	@autoreleasepool {
@@ -212,6 +271,7 @@ int main (int argc, char const* argv[])
 		NSString* repo = Fixture();
 		CheckLiveUpdate(repo);
 		CheckActions(repo);
+		CheckStaleResults(repo);
 		[NSFileManager.defaultManager removeItemAtPath:repo.stringByDeletingLastPathComponent error:nil];
 		[NSUserDefaults.standardUserDefaults removePersistentDomainForName:NSProcessInfo.processInfo.processName];
 	}
