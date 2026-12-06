@@ -108,4 +108,6 @@ Tests (see CLAUDE.md for running them):
 
 `history-window` needs a GUI session.
 
+The app icon, `resources/History.icns`, is drawn from TextMate's own icon by `resources/make_icon.swift`: the flower with a small vertical commit graph on its right, in the colours of History's lanes. After changing the script, run `swift Applications/History/resources/make_icon.swift` from the repository root and commit the new `History.icns`; the script also writes an uncommitted 1024 px `History-preview.png`.
+
 Ad-hoc signed builds (`CS_IDENTITY` `-`) have no Team ID, so the hardened runtime would refuse the build's dylibs: `Entitlements.plist` then sets `com.apple.security.cs.disable-library-validation`, by the same rule as Compare and ThemeEditor.

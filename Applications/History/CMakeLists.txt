@@ -1,4 +1,9 @@
 add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm src/history_graph.cc src/history_filter.cc src/HistoryModel.mm src/HistoryGraphView.mm src/HistorySidebar.mm src/HistoryCommitView.mm src/HistoryActions.mm)
+# The app icon: the TextMate flower with a vertical commit graph (resources/make_icon.swift draws it).
+set(_history_icon "${CMAKE_CURRENT_SOURCE_DIR}/resources/History.icns")
+target_sources(History PRIVATE "${_history_icon}")
+set_source_files_properties("${_history_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+set_property(TARGET History APPEND PROPERTY LINK_DEPENDS "${_history_icon}")
 # OakSystem, Preferences and settings: TextMate's support folder and settings,
 # as Compare uses them, so Git is found as TextMate finds it (TM_GIT).
 target_link_libraries(History PRIVATE
