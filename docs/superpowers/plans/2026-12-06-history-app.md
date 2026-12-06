@@ -1,7 +1,7 @@
 # History: a Git branch and worktree visualizer
 
 **Date:** 2026-12-06
-**Status:** approved 2026-12-06; phases 0–1 done, phase 2 next
+**Status:** approved 2026-12-06; phases 0–2 done, phase 3 next
 **Branch:** `feature/history`
 
 ## Why
@@ -158,7 +158,7 @@ lists. Rows are computed as batches arrive, and each row stores only its own lin
 segments, so drawing a row needs nothing from other rows. Colours stay with a
 lane for as long as it lives, keyed by branch where a branch tip starts it.
 
-**References, to check before implementation (unverified):**
+**References** (read on 2026-12-06):
 - Git's `graph.c` (the `git log --graph` renderer)
 - `mhutchie/vscode-git-graph`, `web/graph.ts`
 
@@ -229,6 +229,18 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
   - `io::exec` gained an overload taking an argument vector.
   - Tests: `history-parse`, `history-repository` (including a partial clone),
     and `history-stream`, which uses a 3,060-commit fast-import fixture.
+- **Phase 2, 2026-12-06:** done.
+  - `history_graph` uses `graph.c`'s column rules, checked against `graph.c`
+    and `vscode-git-graph/web/graph.ts`. Only interesting parents are drawn
+    (`next_interesting_parent` returns NULL under `--first-parent`). The
+    approach is incremental, not Git Graph's branches-first one.
+  - Unlike `graph.c`, lanes keep their column, and freed columns are reused,
+    rather than shifted left.
+  - `history-graph` validates every row's continuity and colours, and follows
+    every parent edge to its parent's dot, with no lanes left at the end. It
+    runs on hand-checked shapes (diamond, octopus, criss-cross, several
+    roots, first-parent), 20 random graphs, and this repository's 6,446
+    commits. Two deliberate breakages of the layout were caught.
 
 ## Risks
 

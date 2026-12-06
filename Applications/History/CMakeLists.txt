@@ -1,4 +1,4 @@
-add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm)
+add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm src/history_graph.cc)
 # OakSystem, Preferences and settings: TextMate's support folder and settings,
 # as Compare uses them, so Git is found as TextMate finds it (TM_GIT).
 target_link_libraries(History PRIVATE
@@ -65,6 +65,16 @@ if(BUILD_TESTING)
     target_compile_definitions(history_stream_tests PRIVATE HISTORY_TEST_GIT="${HISTORY_TEST_GIT_EXECUTABLE}")
     target_link_libraries(history_stream_tests PRIVATE io ns text ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
     add_test(NAME history-stream COMMAND history_stream_tests)
+
+    # The layout, on hand-made shapes, random graphs and this repository's history.
+    set(_graph_runner "${CMAKE_CURRENT_BINARY_DIR}/graph_test_runner.mm")
+    add_custom_command(OUTPUT "${_graph_runner}"
+      COMMAND "${CMAKE_SOURCE_DIR}/bin/gen_test" "${CMAKE_CURRENT_SOURCE_DIR}/tests/t_history_graph.mm" > "${_graph_runner}"
+      DEPENDS tests/t_history_graph.mm src/history_graph.h "${CMAKE_SOURCE_DIR}/bin/gen_test")
+    add_executable(history_graph_tests "${_graph_runner}" src/history_graph.cc)
+    target_compile_definitions(history_graph_tests PRIVATE HISTORY_TEST_GIT="${HISTORY_TEST_GIT_EXECUTABLE}" HISTORY_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    target_link_libraries(history_graph_tests PRIVATE ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
+    add_test(NAME history-graph COMMAND history_graph_tests)
   endif()
 
   # Runs the signed app binary (hardened runtime, real entitlements).
