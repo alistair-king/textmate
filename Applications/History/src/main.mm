@@ -110,7 +110,7 @@ static NSString* GitExecutable;
 			return [controller showWindow:self];
 	}
 
-	HistoryWindowController* controller = [[HistoryWindowController alloc] initWithCommonDir:repository.commonDir name:repository.name worktree:repository.worktree];
+	HistoryWindowController* controller = [[HistoryWindowController alloc] initWithGit:GitExecutable commonDir:repository.commonDir name:repository.name worktree:repository.worktree];
 	[_controllers addObject:controller];
 	if(NSWindow* previous = NSApp.keyWindow)
 		[controller.window setFrameTopLeftPoint:[controller.window cascadeTopLeftFromPoint:NSMakePoint(NSMinX(previous.frame), NSMaxY(previous.frame))]];

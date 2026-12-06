@@ -1,4 +1,4 @@
-add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm src/history_graph.cc)
+add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm src/history_graph.cc src/HistoryModel.mm src/HistoryGraphView.mm)
 # OakSystem, Preferences and settings: TextMate's support folder and settings,
 # as Compare uses them, so Git is found as TextMate finds it (TM_GIT).
 target_link_libraries(History PRIVATE
@@ -75,6 +75,12 @@ if(BUILD_TESTING)
     target_compile_definitions(history_graph_tests PRIVATE HISTORY_TEST_GIT="${HISTORY_TEST_GIT_EXECUTABLE}" HISTORY_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     target_link_libraries(history_graph_tests PRIVATE ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
     add_test(NAME history-graph COMMAND history_graph_tests)
+
+    # The model over a real repository; also `history_model_tests --benchmark <git dir>`.
+    add_executable(history_model_tests tests/model_tests.mm src/HistoryModel.mm src/HistoryLogStream.mm src/git_repository.mm src/git_parse.cc src/history_graph.cc)
+    target_compile_definitions(history_model_tests PRIVATE HISTORY_TEST_GIT="${HISTORY_TEST_GIT_EXECUTABLE}")
+    target_link_libraries(history_model_tests PRIVATE io ns text ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
+    add_test(NAME history-model COMMAND history_model_tests)
   endif()
 
   # Runs the signed app binary (hardened runtime, real entitlements).

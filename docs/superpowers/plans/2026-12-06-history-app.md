@@ -1,7 +1,7 @@
 # History: a Git branch and worktree visualizer
 
 **Date:** 2026-12-06
-**Status:** approved 2026-12-06; phases 0–2 done, phase 3 next
+**Status:** approved 2026-12-06; phases 0–3 done, phase 4 in progress
 **Branch:** `feature/history`
 
 ## Why
@@ -229,7 +229,7 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
   - `io::exec` gained an overload taking an argument vector.
   - Tests: `history-parse`, `history-repository` (including a partial clone),
     and `history-stream`, which uses a 3,060-commit fast-import fixture.
-- **Phase 2, 2026-12-06:** done.
+- **Phase 2, 2026-12-06:** done, commit `ea675acb5`.
   - `history_graph` uses `graph.c`'s column rules, checked against `graph.c`
     and `vscode-git-graph/web/graph.ts`. Only interesting parents are drawn
     (`next_interesting_parent` returns NULL under `--first-parent`). The
@@ -241,6 +241,24 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
     runs on hand-checked shapes (diamond, octopus, criss-cross, several
     roots, first-parent), 20 random graphs, and this repository's 6,446
     commits. Two deliberate breakages of the layout were caught.
+
+- **Phase 3, 2026-12-06:** done; drawing confirmed by the user in the running app.
+  - `HistoryModel` reads `--branches --remotes --tags` plus detached worktree
+    heads, so tags on trees are skipped by git and there's no argv limit.
+    Labels are pills; a branch checked out in a worktree shows the folder.
+  - `HistoryLanesView` draws one row from its own segments; merges have
+    hollow dots. Pages of 1,000 load as you scroll.
+  - `history-model` covers paging, labels, superseded reloads, and git
+    stopping when the model is released.
+  - **Benchmarks** (debug build with ASan; this repository, 6,445 commits):
+
+    | | First 1,000 rows | Everything | Width | Memory |
+    |---|---|---|---|---|
+    | With commit-graph | 86 ms | 146 ms | 6 columns | +21 MB |
+    | Without | 100 ms | 125 ms | 6 columns | +21 MB |
+
+    **Open:** the large-repository benchmark. The user hasn't picked a
+    repository yet (CPython, Linux, or a local one).
 
 ## Risks
 
