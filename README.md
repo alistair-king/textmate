@@ -8,5 +8,6 @@ Added features:
 - A2A support for inter-agent communication.
 - Wysiwyg theme editor.
 - Worktree, Folder and file comparison tool.
+- Repository history: a commit graph of worktrees, branches, remote branches and tags ([docs](docs/history.md)).
 - Reworked projects panel.
 - Surfaced scoped bundles in the top menu for faster access.

@@ -441,6 +441,8 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Move Tab to New Window", @selector(moveDocumentToNewWindow:)     },
 				{ @"Merge All Windows",      @selector(mergeAllWindows:)             },
 				{ /* -------- */ },
+				{ @"Repository History",     @selector(openRepositoryHistory:)       },
+				{ /* -------- */ },
 				{ @"Bring All to Front",     @selector(arrangeInFront:)              },
 			}
 		},

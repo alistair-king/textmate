@@ -1,4 +1,5 @@
 #import "AppController.h"
+#import "../../History/src/history_url.h"
 #import <oak/oak.h>
 #import <text/ctype.h>
 #import <text/parse.h>
@@ -138,6 +139,28 @@ static NSString* NameForLocaleIdentifier (NSString* languageCode)
 			});
 		}
 	}];
+}
+
+- (IBAction)openRepositoryHistory:(id)sender
+{
+	// The front window's project, else its document's folder; with neither,
+	// History asks which repository to show.
+	DocumentWindowController* controller = [NSApp targetForAction:@selector(selectedDocument)];
+	NSString* folder = controller.projectPath ?: controller.selectedDocument.path.stringByDeletingLastPathComponent;
+	NSURL* app = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers/History.app" isDirectory:YES];
+	NSWorkspaceOpenConfiguration* configuration = [NSWorkspaceOpenConfiguration configuration];
+	configuration.activates = YES;
+	auto completion = ^(NSRunningApplication* runningApp, NSError* error) {
+		if(error)
+		{
+			dispatch_async(dispatch_get_main_queue(), ^{
+				[NSApp presentError:error];
+			});
+		}
+	};
+	if(NSURL* url = history::url(folder))
+			[NSWorkspace.sharedWorkspace openURLs:@[ url ] withApplicationAtURL:app configuration:configuration completionHandler:completion];
+	else	[NSWorkspace.sharedWorkspace openApplicationAtURL:app configuration:configuration completionHandler:completion];
 }
 
 - (BOOL)validateThemeMenuItem:(NSMenuItem*)item

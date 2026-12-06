@@ -170,6 +170,8 @@ textmate_embed(TextMate tm-theme-editor "MacOS")
 textmate_embed(TextMate ThemeEditor "Helpers" DIRECTORY)
 textmate_embed(TextMate tm-compare "MacOS")
 textmate_embed(TextMate Compare "Helpers" DIRECTORY)
+textmate_embed(TextMate tm-history "MacOS")
+textmate_embed(TextMate History "Helpers" DIRECTORY)
 textmate_embed(TextMate textmate-mcp "MacOS")
 textmate_embed(TextMate tm-codex "MacOS")
 textmate_embed(TextMate tm-claude "MacOS")
@@ -193,6 +195,8 @@ textmate_codesign_file(TextMate "${CS_IDENTITY}"
   "$<TARGET_BUNDLE_DIR:TextMate>/Contents/MacOS/tm-theme-editor")
 textmate_codesign_file(TextMate "${CS_IDENTITY}"
   "$<TARGET_BUNDLE_DIR:TextMate>/Contents/MacOS/tm-compare")
+textmate_codesign_file(TextMate "${CS_IDENTITY}"
+  "$<TARGET_BUNDLE_DIR:TextMate>/Contents/MacOS/tm-history")
 textmate_codesign_file(TextMate "${CS_IDENTITY}"
   "$<TARGET_BUNDLE_DIR:TextMate>/Contents/MacOS/tm-opencode")
 textmate_codesign_file(TextMate "${CS_IDENTITY}"

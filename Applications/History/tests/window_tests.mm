@@ -1,0 +1,281 @@
+// The window's layout, opened offscreen on this repository: every pane inside
+// the window, the search bar at the top, the graph taking the space, both when
+// first opened and when reopened with saved divider positions.
+// A standalone program: it needs an NSApplication.
+
+#import "../src/HistoryWindowController.h"
+#import "../src/HistoryCommitView.h"
+#import "../src/HistoryModel.h"
+#import "../src/HistoryActions.h"
+#import "../../Compare/src/compare_url.h"
+#include <cstdio>
+
+static int failures = 0;
+#define CHECK(expr) do { if(!(expr)) { fprintf(stderr, "%s:%d: Assertion failed: %s\n", __FILE__, __LINE__, #expr); ++failures; } } while(false)
+
+static void RunFor (NSTimeInterval seconds)
+{
+	NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:seconds];
+	while(deadline.timeIntervalSinceNow > 0)
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+}
+
+template <typename F>
+static NSView* Find (NSView* view, F predicate)
+{
+	if(predicate(view))
+		return view;
+	for(NSView* subview in view.subviews)
+	{
+		if(NSView* found = Find(subview, predicate))
+			return found;
+	}
+	return nil;
+}
+
+static NSRect InWindow (NSView* view)
+{
+	return [view convertRect:view.bounds toView:nil];
+}
+
+static void CheckLayout (char const* when)
+{
+	HistoryWindowController* controller = [[HistoryWindowController alloc] initWithGit:@HISTORY_TEST_GIT commonDir:@HISTORY_SOURCE_DIR "/.git" name:@"develop" worktree:@HISTORY_SOURCE_DIR];
+	NSWindow* window = controller.window;
+	[window setFrame:NSMakeRect(100, 100, 1100, 720) display:YES];
+	[controller showWindow:nil];
+	RunFor(1.5);
+
+	NSView* content = window.contentView;
+	NSRect bounds = InWindow(content);
+	NSView* search  = Find(content, [](NSView* v){ return [v isKindOfClass:NSSearchField.class]; });
+	NSView* table   = Find(content, [](NSView* v){ return [v isKindOfClass:NSTableView.class] && ![v isKindOfClass:NSOutlineView.class]; }).enclosingScrollView;
+	NSView* sidebar = Find(content, [](NSView* v){ return [v isKindOfClass:NSOutlineView.class]; }).enclosingScrollView;
+	NSView* detail  = Find(content, [](NSView* v){ return [v isKindOfClass:HistoryCommitView.class]; });
+	CHECK(search && table && sidebar && detail);
+
+	NSRect s = InWindow(search), t = InWindow(table), b = InWindow(sidebar), d = InWindow(detail);
+	printf("%s: content %s\n  search %s\n  table %s\n  sidebar %s\n  detail %s\n", when, NSStringFromRect(bounds).UTF8String, NSStringFromRect(s).UTF8String, NSStringFromRect(t).UTF8String, NSStringFromRect(b).UTF8String, NSStringFromRect(d).UTF8String);
+
+	for(NSRect rect : { s, t, b, d })
+		CHECK(NSContainsRect(NSInsetRect(bounds, -1, -1), rect));
+	CHECK(NSMaxY(bounds) - NSMaxY(s) < 50);            // the bar is at the top (window coordinates: y up)
+	CHECK(NSMaxY(t) <= NSMinY(s));                       // the graph is below it
+	CHECK(NSHeight(t) > NSHeight(bounds) / 3);           // and takes the space
+	CHECK(NSMaxY(d) <= NSMinY(t) + 1);                   // the detail is below the graph
+	CHECK(NSHeight(d) >= 80 && NSHeight(d) < NSHeight(bounds) / 2);
+	CHECK(fabs(NSHeight(b) - NSHeight(bounds)) < 2);     // the sidebar is the window's height
+	CHECK(NSWidth(b) >= 150 && NSWidth(b) < NSWidth(bounds) / 2);
+
+	[window close];
+	RunFor(0.2);
+}
+
+static NSString* Git (NSArray* arguments, NSString* folder)
+{
+	NSTask* task = [NSTask new];
+	task.executableURL = [NSURL fileURLWithPath:@HISTORY_TEST_GIT];
+	task.arguments = [@[ @"-C", folder ] arrayByAddingObjectsFromArray:arguments];
+	NSMutableDictionary* environment = [NSProcessInfo.processInfo.environment mutableCopy];
+	[environment addEntriesFromDictionary:@{ @"GIT_AUTHOR_NAME": @"t", @"GIT_AUTHOR_EMAIL": @"t@t", @"GIT_COMMITTER_NAME": @"t", @"GIT_COMMITTER_EMAIL": @"t@t", @"GIT_CONFIG_GLOBAL": @"/dev/null" }];
+	task.environment = environment;
+	NSPipe* output = [NSPipe pipe];
+	task.standardOutput = output;
+	task.standardError = [NSFileHandle fileHandleWithNullDevice];
+	[task launchAndReturnError:nil];
+	NSData* data = [output.fileHandleForReading readDataToEndOfFile];
+	[task waitUntilExit];
+	return task.terminationStatus == 0 ? [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : nil;
+}
+
+// 300 commits on main, and a second worktree.
+static NSString* Fixture ()
+{
+	char real[PATH_MAX];
+	NSString* folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"history-window-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	[NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+	folder = @(realpath(folder.fileSystemRepresentation, real));
+	NSString* repo = [folder stringByAppendingPathComponent:@"repo"];
+	[NSFileManager.defaultManager createDirectoryAtPath:repo withIntermediateDirectories:YES attributes:nil error:nil];
+	CHECK(Git(@[ @"init", @"-q", @"-b", @"main" ], repo) != nil);
+	NSMutableString* stream = [NSMutableString string];
+	for(int i = 1; i <= 300; ++i)
+		[stream appendFormat:@"commit refs/heads/main\nmark :%d\ncommitter T <t@t> %d +0000\ndata <<END\ncommit %d\nEND\n%@\n", i, 1700000000 + i, i, i > 1 ? [NSString stringWithFormat:@"from :%d\n", i - 1] : @""];
+	NSTask* import = [NSTask new];
+	import.executableURL = [NSURL fileURLWithPath:@HISTORY_TEST_GIT];
+	import.arguments = @[ @"-C", repo, @"fast-import", @"--quiet" ];
+	NSPipe* input = [NSPipe pipe];
+	import.standardInput = input;
+	[import launchAndReturnError:nil];
+	[input.fileHandleForWriting writeData:[stream dataUsingEncoding:NSUTF8StringEncoding]];
+	[input.fileHandleForWriting closeFile];
+	[import waitUntilExit];
+	CHECK(Git(@[ @"reset", @"-q", @"--hard", @"main" ], repo) != nil);
+	CHECK(Git(@[ @"worktree", @"add", @"-q", @"-b", @"other", @"../other", @"main~100" ], repo) != nil);
+	return repo;
+}
+
+static NSInteger TopVisibleRow (NSTableView* tableView)
+{
+	return [tableView rowAtPoint:NSMakePoint(0, NSMinY(tableView.visibleRect) + tableView.enclosingScrollView.contentView.contentInsets.top + 1)];
+}
+
+// A commit made in a terminal shows up; the selected commit stays selected and the top row stays on top.
+static void CheckLiveUpdate (NSString* repo)
+{
+	NSString* commonDir = [repo stringByAppendingPathComponent:@".git"];
+	HistoryWindowController* controller = [[HistoryWindowController alloc] initWithGit:@HISTORY_TEST_GIT commonDir:commonDir name:@"repo" worktree:repo];
+	[controller.window setFrame:NSMakeRect(100, 100, 1100, 720) display:YES];
+	[controller showWindow:nil];
+	HistoryModel* model = controller.model;
+	NSTableView* tableView = controller.tableView;
+	NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+	while(!model.finished && deadline.timeIntervalSinceNow > 0)
+	{
+		[model loadMore];
+		RunFor(0.05);
+	}
+	CHECK(model.count == 300);
+	RunFor(0.5);
+
+	NSClipView* clipView = tableView.enclosingScrollView.contentView;
+	[clipView scrollToPoint:NSMakePoint(0, NSMinY([tableView rectOfRow:30]) - clipView.contentInsets.top)];
+	[tableView.enclosingScrollView reflectScrolledClipView:clipView];
+	[tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:40] byExtendingSelection:NO];
+	RunFor(0.3);
+	CHECK(TopVisibleRow(tableView) == 30);
+	std::string top = [model commitAtRow:30].id, selected = [model commitAtRow:40].id;
+	CHECK(controller.topVisibleCommit == top);
+
+	CHECK(Git(@[ @"commit", @"-q", @"--allow-empty", @"-m", @"made in a terminal" ], repo) != nil);
+	deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while(!(model.finished && model.count == 301) && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	RunFor(0.5);
+	CHECK(model.count == 301);
+	CHECK(model.count > 0 && [model commitAtRow:0].subject == "made in a terminal");
+	CHECK(tableView.selectedRow == 41 && [model commitAtRow:tableView.selectedRow].id == selected);
+	CHECK(TopVisibleRow(tableView) == 31 && [model commitAtRow:TopVisibleRow(tableView)].id == top);
+	[controller.window close];
+	RunFor(0.2);
+}
+
+// Every menu action, reported to the test handler instead of performed.
+static void CheckActions (NSString* repo)
+{
+	NSString* commonDir = [repo stringByAppendingPathComponent:@".git"];
+	NSString* other = [repo.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"other"];
+	NSMutableArray* performed = [NSMutableArray array];
+	HistoryActions.handler = ^(NSString* action, id argument){ [performed addObject:@[ action, argument ]]; };
+
+	NSString* head = Git(@[ @"rev-parse", @"HEAD" ], repo);
+	NSMenu* menu = [NSMenu new];
+	[HistoryActions addCommitItemsTo:menu git:@HISTORY_TEST_GIT commonDir:commonDir commit:head.UTF8String];
+	std::vector<history::worktree_t> worktrees = { { repo.UTF8String, head.UTF8String, "refs/heads/main" }, { other.UTF8String, "", "refs/heads/other" }, { "/gone", "", "", false, false, false, true } };
+	[HistoryActions addWorktreeItemsTo:menu path:repo worktrees:worktrees];
+
+	NSMutableArray* titles = [NSMutableArray array];
+	for(NSMenuItem* item in menu.itemArray)
+		[titles addObject:item.title];
+	CHECK([titles isEqualToArray:(@[ @"Copy Hash", @"Copy Message", @"Open “repo” in TextMate", @"Reveal “repo” in Finder", @"Compare “repo” With" ])]);
+	NSMenu* compare = menu.itemArray.lastObject.submenu;
+	CHECK(compare.numberOfItems == 1 && [[compare itemAtIndex:0].title isEqualToString:@"other (other)"]); // not itself, not a prunable one
+
+	NSMutableArray* items = [menu.itemArray mutableCopy];
+	[items removeLastObject];
+	[items addObject:[compare itemAtIndex:0]];
+	for(NSMenuItem* item in items)
+		[NSApp sendAction:item.action to:item.target from:item];
+
+	NSURL* folder = [NSURL fileURLWithPath:repo isDirectory:YES];
+	NSArray* expected = @[
+		@[ @"copy", head ],
+		@[ @"copy", @"made in a terminal" ],
+		@[ @"open", @[ folder ] ],
+		@[ @"reveal", @[ folder ] ],
+		@[ @"compare", @[ compare::url(repo, other) ] ],
+	];
+	CHECK([performed isEqualToArray:expected]);
+	if(![performed isEqualToArray:expected])
+		printf("performed: %s\n", performed.description.UTF8String);
+	HistoryActions.handler = nil;
+}
+
+static NSString* StatusText (NSView* content)
+{
+	NSTextField* status = (NSTextField*)Find(content, [](NSView* v){ return [v isKindOfClass:NSTextField.class] && ![v isKindOfClass:NSSearchField.class] && [((NSTextField*)v).stringValue containsString:@"commit"] && !((NSTextField*)v).editable; });
+	return status.stringValue ?: @"";
+}
+
+// Results arriving after the user moved on: a search after a live update, a
+// cleared search, a deselected commit.
+static void CheckStaleResults (NSString* repo)
+{
+	NSString* commonDir = [repo stringByAppendingPathComponent:@".git"];
+	HistoryWindowController* controller = [[HistoryWindowController alloc] initWithGit:@HISTORY_TEST_GIT commonDir:commonDir name:@"repo" worktree:repo];
+	[controller.window setFrame:NSMakeRect(100, 100, 1100, 720) display:YES];
+	[controller showWindow:nil];
+	HistoryModel* model = controller.model;
+	NSTableView* tableView = controller.tableView;
+	NSView* content = controller.window.contentView;
+	NSSearchField* search = (NSSearchField*)Find(content, [](NSView* v){ return [v isKindOfClass:NSSearchField.class]; });
+	HistoryCommitView* detail = (HistoryCommitView*)Find(content, [](NSView* v){ return [v isKindOfClass:HistoryCommitView.class]; });
+	NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+	while(!model.finished && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	RunFor(0.3);
+
+	// 1. A search with no matches, then a matching commit made elsewhere: Return finds it.
+	search.stringValue = @"appears later";
+	[search sendAction:search.action to:search.target];
+	RunFor(1);
+	CHECK([StatusText(content) hasSuffix:@"no matches"]);
+	CHECK(Git(@[ @"commit", @"-q", @"--allow-empty", @"-m", @"appears later" ], repo) != nil);
+	deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while(!(model.finished && model.count == 302) && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	RunFor(1);
+	CHECK([StatusText(content) hasSuffix:@"1 match"]);
+	[search sendAction:search.action to:search.target];
+	RunFor(0.5);
+	CHECK(tableView.selectedRow == 0 && [model commitAtRow:0].subject == "appears later");
+
+	// 2. A search cleared before its results arrive: they move nothing.
+	[tableView deselectAll:nil];
+	search.stringValue = @"commit 1";
+	[search sendAction:search.action to:search.target];
+	search.stringValue = @"";
+	[search sendAction:search.action to:search.target];
+	RunFor(1);
+	CHECK(tableView.selectedRow == -1);
+	CHECK(![StatusText(content) containsString:@"match"]);
+
+	// 3. A commit deselected before its detail arrives: the pane stays empty.
+	[tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:5] byExtendingSelection:NO];
+	[tableView deselectAll:nil];
+	RunFor(1);
+	CHECK([detail.string isEqualToString:@"No commit selected"]);
+
+	[controller.window close];
+	RunFor(0.2);
+}
+
+int main (int argc, char const* argv[])
+{
+	@autoreleasepool {
+		[NSUserDefaults.standardUserDefaults removePersistentDomainForName:NSProcessInfo.processInfo.processName];
+		[NSApplication sharedApplication];
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		CheckLayout("first open");
+		CheckLayout("reopened");
+		NSString* repo = Fixture();
+		CheckLiveUpdate(repo);
+		CheckActions(repo);
+		CheckStaleResults(repo);
+		[NSFileManager.defaultManager removeItemAtPath:repo.stringByDeletingLastPathComponent error:nil];
+		[NSUserDefaults.standardUserDefaults removePersistentDomainForName:NSProcessInfo.processInfo.processName];
+	}
+	if(!failures)
+		puts("History window tests passed.");
+	return failures ? 1 : 0;
+}
