@@ -56,6 +56,11 @@ namespace history {
 - (void)search:(NSString*)text completion:(void(^)(std::set<std::string> const& matches))completion;
 - (NSInteger)rowForCommit:(std::string const&)commit; // -1 when not loaded
 
+// Reads a commit's message and changed files, and which of its parents this
+// view can reach (those it can't are never loaded). A later call supersedes
+// an earlier one's completion.
+- (void)readDetailOf:(history::commit_t const&)commit completion:(void(^)(history::commit_detail_t const& detail, std::vector<bool> const& parentsInView))completion;
+
 @property (nonatomic, readonly) NSUInteger count;     // rows loaded
 @property (nonatomic, readonly) BOOL finished;        // everything is loaded
 @property (nonatomic, readonly) NSString* error;

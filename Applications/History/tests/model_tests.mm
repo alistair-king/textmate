@@ -249,6 +249,59 @@ static void TestSearch (NSString* commonDir)
 	CHECK(completions == 10);
 }
 
+static std::vector<bool> ParentsInView (HistoryModel* model, std::string const& id, history::commit_detail_t* detail = nullptr)
+{
+	__block std::vector<bool> res;
+	__block BOOL done = NO;
+	NSInteger row = [model rowForCommit:id];
+	CHECK(row >= 0);
+	if(row < 0)
+		return res;
+	[model readDetailOf:[model commitAtRow:row] completion:^(history::commit_detail_t const& d, std::vector<bool> const& inView){
+		if(detail)
+			*detail = d;
+		res = inView;
+		done = YES;
+	}];
+	CHECK(RunUntil(10, ^{ return done; }));
+	return res;
+}
+
+static void TestDetailParents (NSString* commonDir)
+{
+	std::string topic = Git(@[ @"--git-dir", commonDir, @"rev-parse", @"topic" ]).UTF8String;
+	HistoryModel* model;
+	LoadAll(commonDir, { }, &model);
+	history::commit_detail_t detail;
+	CHECK(ParentsInView(model, topic, &detail) == std::vector<bool>({ true, true }));
+	CHECK(detail.message == "merge side");
+	CHECK(detail.files_available && detail.files.empty()); // fast-import commits have no files
+
+	// The commit passed in is gone before git runs, as when the window passes a local copy.
+	__block std::vector<bool> fromTemporary;
+	@autoreleasepool {
+		history::commit_t temporary = [model commitAtRow:[model rowForCommit:topic]];
+		[model readDetailOf:temporary completion:^(history::commit_detail_t const&, std::vector<bool> const& inView){ fromTemporary = inView; }];
+		temporary = { };
+	}
+	CHECK(RunUntil(10, ^{ return (BOOL)!fromTemporary.empty(); }));
+	CHECK(fromTemporary == std::vector<bool>({ true, true }));
+
+	history::filter_t firstParent;
+	firstParent.first_parent = true;
+	LoadAll(commonDir, firstParent, &model); // side is still a tip of its own
+	CHECK(ParentsInView(model, topic) == std::vector<bool>({ true, true }));
+
+	firstParent.hidden = { "refs/heads/side" };
+	LoadAll(commonDir, firstParent, &model); // now nothing reaches it
+	CHECK(ParentsInView(model, topic) == std::vector<bool>({ true, false }));
+
+	history::filter_t hidden; // hiding side outside first-parent mode leaves it reachable
+	hidden.hidden = { "refs/heads/side" };
+	LoadAll(commonDir, hidden, &model);
+	CHECK(ParentsInView(model, topic) == std::vector<bool>({ true, true }));
+}
+
 static void TestSavedFilters ()
 {
 	NSString* repository = [@"/nonexistent/" stringByAppendingString:NSUUID.UUID.UUIDString];
@@ -331,6 +384,7 @@ int main (int argc, char const* argv[])
 		TestFilters(commonDir);
 		TestSearch(commonDir);
 		TestSavedFilters();
+		TestDetailParents(commonDir);
 		[NSFileManager.defaultManager removeItemAtPath:commonDir.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent error:nil];
 	}
 	if(!failures)

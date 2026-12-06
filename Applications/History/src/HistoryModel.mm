@@ -19,6 +19,7 @@
 	BOOL _requesting; // a page is on its way
 	BOOL _haveSnapshot;
 	NSUInteger _searches;
+	NSUInteger _detailReads;
 	CFAbsoluteTime _started;
 }
 
@@ -217,6 +218,37 @@
 			HistoryModel* model = weakSelf;
 			if(model && model->_searches == search)
 				completion(*matches);
+		});
+	});
+}
+
+// MARK: - Detail
+
+- (void)readDetailOf:(history::commit_t const&)commitReference completion:(void(^)(history::commit_detail_t const& detail, std::vector<bool> const& parentsInView))completion
+{
+	history::commit_t commit = commitReference; // a block keeps a reference, not the object: copy it
+	NSUInteger read = ++_detailReads;
+	NSString* git = _git, *commonDir = _commonDir;
+	std::vector<std::string> revisions = history::revisions(_snapshot, _filter);
+	bool firstParent = _filter.first_parent;
+	// git log walks every parent of what it shows, so only first-parent mode
+	// leaves parents out: there, the second and later ones unless loaded.
+	std::vector<bool> known;
+	for(size_t i = 0; i < commit.parents.size(); ++i)
+		known.push_back(i == 0 || !firstParent || _rowOfCommit.count(commit.parents[i]));
+	__weak HistoryModel* weakSelf = self;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		auto detail = std::make_shared<history::commit_detail_t>(history::read_commit_detail(git, commonDir, commit));
+		auto inView = std::make_shared<std::vector<bool>>(known);
+		for(size_t i = 0; i < commit.parents.size(); ++i)
+		{
+			if(!(*inView)[i])
+				(*inView)[i] = history::in_history(git, commonDir, commit.parents[i], revisions, firstParent);
+		}
+		dispatch_async(_queue, ^{
+			HistoryModel* model = weakSelf;
+			if(model && model->_detailReads == read)
+				completion(*detail, *inView);
 		});
 	});
 }

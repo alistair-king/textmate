@@ -1,7 +1,7 @@
 # History: a Git branch and worktree visualizer
 
 **Date:** 2026-12-06
-**Status:** approved 2026-12-06; phases 0–3 done, phase 4 built and awaiting review
+**Status:** approved 2026-12-06; phases 0–4 done, phase 5 built and awaiting review
 **Branch:** `feature/history`
 
 ## Why
@@ -186,11 +186,13 @@ toolbar: [Worktree branches only] [First parent] [↻]  🔍 search
   repository in user defaults.
 - **Detail:** the commit's message, metadata, and changed files below the
   graph. Clicking a parent selects it, loading further history if needed.
-  Loading can't find a parent that this traversal leaves out: a merge's
-  second parent in first-parent mode, or one hidden with its branch. Those are
-  checked first (`git merge-base --is-ancestor` against the shown tips, or the
-  mode), and the parent is shown as "not in this view" with *Show* (turn off
-  first-parent / show its branches) instead of loading forever.
+  Loading can't find a parent that this traversal leaves out. *Corrected
+  during phase 5:* `git log` walks every parent of every commit it shows, so
+  hiding a branch never leaves a shown commit's parent out; only first-parent
+  mode does. There, a second or later parent that isn't loaded is checked
+  (`in_history`: is it on the first-parent walk of the shown revisions?) and,
+  if not, shown as "not in this view" with *Show*, which turns first-parent
+  off, instead of loading forever.
 - **Context menus:** Open Worktree in TextMate; Compare With ▸ (other worktrees,
   through Compare's URL); Copy Hash; Copy Message; Reveal in Finder.
 
@@ -260,7 +262,7 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
     **Open:** the large-repository benchmark. The user hasn't picked a
     repository yet (CPython, Linux, or a local one).
 
-- **Phase 4, 2026-12-06:** built, awaiting review in the running app.
+- **Phase 4, 2026-12-06:** done; confirmed by the user in the running app.
   - `history_filter` turns the choices into `git log` revisions. Hidden refs
     are left out with `--exclude=<name below refs/heads/, refs/remotes/ or
     refs/tags/>` before `--branches`, `--remotes` or `--tags`, so hiding
@@ -282,6 +284,22 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
   - Tests: `history-filter` (the revision and label rules) and `history-model`
     (counts for each option on a fixture with a merge, search, superseded
     searches, saved filters).
+
+- **Phase 5, 2026-12-06:** built, awaiting review in the running app.
+  - `HistoryCommitView` (below the graph, resizable) shows the message, author,
+    committer when different, the full hash, parents as links, and the
+    changed files against the first parent with +/− counts, renames as
+    `old → new`, and notes for partial clones.
+  - Clicking a parent selects it, loading history until it arrives.
+  - Tests: `history-repository` compares files, counts and messages with
+    `git show --numstat -M --diff-merges=first-parent` for the root commit, a
+    rename with a binary file, a normal commit and a merge, and checks
+    `in_history`; `history-model` checks which parents are in view in each mode.
+  - Fixed after review: a crash on selecting a commit (the background read
+    kept a reference to a temporary commit; regression test in
+    `history-model`), and the search bar taking the graph's height (the bar
+    now hugs vertically). `history-window` opens the window offscreen and
+    checks every pane's frame, first open and reopened.
 
 ## Risks
 

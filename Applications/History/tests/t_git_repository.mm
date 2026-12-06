@@ -263,6 +263,52 @@ void test_commit_detail ()
 	OAK_ASSERT_EQ(merge.files[0].added, 1);
 }
 
+// The files and counts match `git show --numstat`, which for a merge shows
+// the change against its first parent with --diff-merges=first-parent.
+void test_commit_detail_matches_git_show ()
+{
+	rich_t const& r = Rich();
+	for(auto const& commit : { Commit(r.root, { }), Commit(r.rename, { r.root }), Commit(r.side, { r.root }), Commit(r.merge, { r.rename, r.side }) })
+	{
+		NSString* output;
+		OAK_ASSERT(Git(r.repo, @[ @"show", @"--numstat", @"-M", @"--diff-merges=first-parent", @"--format=", @(commit.id.c_str()) ], &output) == nil);
+		NSMutableArray* expected = [NSMutableArray array];
+		for(NSString* line in [output componentsSeparatedByString:@"\n"])
+		{
+			if(line.length)
+				[expected addObject:line];
+		}
+
+		auto detail = history::read_commit_detail(@HISTORY_TEST_GIT, r.commonDir, commit);
+		NSMutableArray* actual = [NSMutableArray array];
+		for(auto const& file : detail.files)
+		{
+			NSString* counts = file.binary ? @"-\t-" : [NSString stringWithFormat:@"%d\t%d", file.added, file.deleted];
+			NSString* path = file.old_path.empty() ? @(file.path.c_str()) : [NSString stringWithFormat:@"%s => %s", file.old_path.c_str(), file.path.c_str()];
+			[actual addObject:[NSString stringWithFormat:@"%@\t%@", counts, path]];
+		}
+		OAK_ASSERT_EQ(std::string([actual componentsJoinedByString:@"|"].UTF8String), std::string([expected componentsJoinedByString:@"|"].UTF8String));
+
+		NSString* message;
+		OAK_ASSERT(Git(r.repo, @[ @"show", @"-s", @"--format=%B", @(commit.id.c_str()) ], &message) == nil);
+		OAK_ASSERT_EQ(detail.message, std::string([message stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet].UTF8String));
+	}
+}
+
+void test_in_history ()
+{
+	rich_t const& r = Rich();
+	NSString* git = @HISTORY_TEST_GIT;
+	std::vector<std::string> main = { "refs/heads/main" };
+	OAK_ASSERT(history::in_history(git, r.commonDir, r.side, main, false));  // the merge's second parent
+	OAK_ASSERT(!history::in_history(git, r.commonDir, r.side, main, true));  // not on main's first-parent line
+	OAK_ASSERT(history::in_history(git, r.commonDir, r.root, main, true));
+	OAK_ASSERT(history::in_history(git, r.commonDir, r.side, { "--branches" }, true)); // side is a tip itself
+	OAK_ASSERT(!history::in_history(git, r.commonDir, r.side, { "--exclude=side", "--exclude=main", "--exclude=wt", "--branches" }, true));
+	OAK_ASSERT(!history::in_history(git, r.commonDir, r.merge, { "refs/remotes/origin/main" }, false)); // origin/main is the root
+	OAK_ASSERT(!history::in_history(git, r.commonDir, r.root, { }, false));
+}
+
 void test_search ()
 {
 	rich_t const& r = Rich();

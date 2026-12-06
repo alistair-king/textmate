@@ -2,6 +2,7 @@
 #import "HistoryModel.h"
 #import "HistoryGraphView.h"
 #import "HistorySidebar.h"
+#import "HistoryCommitView.h"
 #import <ns/ns.h>
 
 static NSUserInterfaceItemIdentifier const kGraphColumn       = @"graph";
@@ -10,7 +11,7 @@ static NSUserInterfaceItemIdentifier const kAuthorColumn      = @"author";
 static NSUserInterfaceItemIdentifier const kDateColumn        = @"date";
 static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 
-@interface HistoryWindowController () <NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, HistoryModelDelegate, HistorySidebarDelegate>
+@interface HistoryWindowController () <NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, HistoryModelDelegate, HistorySidebarDelegate, HistoryCommitViewDelegate>
 @end
 
 @implementation HistoryWindowController
@@ -28,6 +29,9 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	std::set<std::string> _matches;
 	BOOL _searching;                  // matches are on their way
 	int _pendingFind;                 // ±1: find the next or previous match once more rows load
+
+	HistoryCommitView* _commitView;
+	std::string _pendingCommit;       // select once loaded (a clicked parent)
 }
 
 - (instancetype)initWithGit:(NSString*)git commonDir:(NSString*)commonDir name:(NSString*)name worktree:(NSString*)worktree
@@ -116,11 +120,23 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	NSStackView* bar = [NSStackView stackViewWithViews:@[ _searchField, _worktreesOnly, _firstParent ]];
 	bar.spacing = 12;
 	bar.edgeInsets = NSEdgeInsetsMake(6, 10, 6, 10);
+	[bar setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical]; // the graph, not the bar, takes spare height
 	[_searchField.widthAnchor constraintGreaterThanOrEqualToConstant:160].active = YES;
 	[_searchField setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
 
+	_commitView = [HistoryCommitView new];
+	_commitView.delegate = self;
+	NSSplitView* graphSplit = [NSSplitView new];
+	graphSplit.vertical = NO;
+	graphSplit.dividerStyle = NSSplitViewDividerStyleThin;
+	[graphSplit addArrangedSubview:scrollView];
+	[graphSplit addArrangedSubview:_commitView];
+	[graphSplit setHoldingPriority:NSLayoutPriorityDefaultLow + 10 forSubviewAtIndex:1]; // the graph takes resizing
+	[scrollView.heightAnchor constraintGreaterThanOrEqualToConstant:120].active = YES;
+	[_commitView.heightAnchor constraintGreaterThanOrEqualToConstant:80].active = YES;
+
 	NSView* graphPane = [NSView new];
-	for(NSView* view in @[ bar, scrollView, _status, _spinner ])
+	for(NSView* view in @[ bar, graphSplit, _status, _spinner ])
 	{
 		view.translatesAutoresizingMaskIntoConstraints = NO;
 		[graphPane addSubview:view];
@@ -131,14 +147,14 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 		[bar.topAnchor constraintEqualToAnchor:content.topAnchor],
 		[bar.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
 		[bar.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-		[scrollView.topAnchor constraintEqualToAnchor:bar.bottomAnchor],
-		[scrollView.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-		[scrollView.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+		[graphSplit.topAnchor constraintEqualToAnchor:bar.bottomAnchor],
+		[graphSplit.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+		[graphSplit.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
 		[_spinner.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:10],
 		[_spinner.centerYAnchor constraintEqualToAnchor:_status.centerYAnchor],
 		[_status.leadingAnchor constraintEqualToAnchor:_spinner.trailingAnchor constant:6],
 		[_status.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-10],
-		[_status.topAnchor constraintEqualToAnchor:scrollView.bottomAnchor constant:5],
+		[_status.topAnchor constraintEqualToAnchor:graphSplit.bottomAnchor constant:5],
 		[_status.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-6],
 	]];
 
@@ -154,6 +170,9 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	self.window.contentView = splitView;
 	[splitView setPosition:230 ofDividerAtIndex:0];
 	splitView.autosaveName = @"HistorySplitView";
+	[self.window layoutIfNeeded];
+	[graphSplit setPosition:NSHeight(graphSplit.bounds) - 240 ofDividerAtIndex:0];
+	graphSplit.autosaveName = @"HistoryGraphSplitView";
 }
 
 - (void)dealloc
@@ -171,8 +190,14 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 - (void)historyModel:(HistoryModel*)model didLoadRowsFrom:(NSUInteger)first
 {
 	if(first == 0)
-			[_tableView reloadData];
-	else	[_tableView noteNumberOfRowsChanged];
+	{
+		[_tableView reloadData];
+		[self showSelectedCommit];
+	}
+	else
+	{
+		[_tableView noteNumberOfRowsChanged];
+	}
 
 	NSTableColumn* graph = [_tableView tableColumnWithIdentifier:kGraphColumn];
 	CGFloat width = 12 + MAX(model.graphWidth, 1) * kHistoryLaneWidth;
@@ -182,6 +207,8 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	[self scrolled:nil]; // a short first page may already be all that shows
 	if(_pendingFind)
 		[self findMatch:_pendingFind > 0];
+	if(!_pendingCommit.empty())
+		[self selectCommit:_pendingCommit];
 }
 
 - (void)historyModel:(HistoryModel*)model didFinishWithError:(NSString*)error
@@ -189,6 +216,8 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	[self updateStatus];
 	if(_pendingFind)
 		[self findMatch:_pendingFind > 0];
+	if(!_pendingCommit.empty())
+		[self selectCommit:_pendingCommit];
 }
 
 - (void)updateStatus
@@ -210,7 +239,7 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 		status = [status stringByAppendingFormat:@" — %@ match%@%@", [NSNumberFormatter localizedStringFromNumber:@(_matches.size()) numberStyle:NSNumberFormatterDecimalStyle], _matches.size() == 1 ? @"" : @"es", _matches.size() >= 1000 ? @" or more" : @""];
 	_status.stringValue = status;
 
-	if(!_model.finished || _searching || _pendingFind)
+	if(!_model.finished || _searching || _pendingFind || !_pendingCommit.empty())
 			[_spinner startAnimation:self];
 	else	[_spinner stopAnimation:self];
 }
@@ -248,8 +277,87 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	_firstParent.state   = filter.first_parent ? NSControlStateValueOn : NSControlStateValueOff;
 	[HistoryModel saveFilter:filter forRepository:_commonDir];
 	_pendingFind = 0;
+	_pendingCommit.clear();
 	if(_searchText)
 		[self startSearch:_searchText thenFind:NO];
+	[self updateStatus];
+}
+
+// MARK: - Commit detail
+
+- (void)tableViewSelectionDidChange:(NSNotification*)notification
+{
+	[self showSelectedCommit];
+}
+
+- (std::vector<history::parent_t>)parentsOf:(history::commit_t const&)commit inView:(std::vector<bool> const*)inView
+{
+	std::vector<history::parent_t> parents;
+	for(size_t i = 0; i < commit.parents.size(); ++i)
+	{
+		history::parent_t parent = { commit.parents[i] };
+		NSInteger row = [_model rowForCommit:parent.id];
+		if(row >= 0)
+			parent.subject = [_model commitAtRow:row].subject;
+		if(inView)
+			parent.state = (*inView)[i] ? history::parent_t::in_view : history::parent_t::not_in_view;
+		else if(row >= 0)
+			parent.state = history::parent_t::in_view;
+		parents.push_back(parent);
+	}
+	return parents;
+}
+
+- (void)showSelectedCommit
+{
+	NSInteger row = _tableView.selectedRow;
+	if(row < 0 || row >= NSInteger(_model.count))
+		return [_commitView showCommit:nullptr detail:nullptr parents:{ }];
+
+	history::commit_t commit = [_model commitAtRow:row];
+	[_commitView showCommit:&commit detail:nullptr parents:[self parentsOf:commit inView:nullptr]];
+	__weak HistoryWindowController* weakSelf = self;
+	[_model readDetailOf:commit completion:^(history::commit_detail_t const& detail, std::vector<bool> const& parentsInView){
+		HistoryWindowController* controller = weakSelf;
+		if(controller)
+			[controller->_commitView showCommit:&commit detail:&detail parents:[controller parentsOf:commit inView:&parentsInView]];
+	}];
+}
+
+- (void)commitView:(HistoryCommitView*)view selectCommit:(std::string const&)commit
+{
+	[self selectCommit:commit];
+}
+
+- (void)commitView:(HistoryCommitView*)view showCommit:(std::string const&)commit
+{
+	history::filter_t filter = _model.filter;
+	filter.first_parent = false; // the only mode that leaves parents out
+	_model.filter = filter;
+	[self filterDidChange];
+	[self selectCommit:commit];
+}
+
+// Selects `commit`, loading history until it arrives.
+- (void)selectCommit:(std::string const&)commit
+{
+	_pendingCommit.clear();
+	NSInteger row = [_model rowForCommit:commit];
+	if(row >= 0)
+	{
+		[_tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+		[_tableView scrollRowToVisible:row];
+		[self.window makeFirstResponder:_tableView];
+	}
+	else if(!_model.finished)
+	{
+		_pendingCommit = commit;
+		[_model loadMore];
+	}
+	else
+	{
+		NSBeep(); // not in this view after all
+	}
 	[self updateStatus];
 }
 
