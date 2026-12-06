@@ -1,4 +1,4 @@
-add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm)
+add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm)
 # OakSystem, Preferences and settings: TextMate's support folder and settings,
 # as Compare uses them, so Git is found as TextMate finds it (TM_GIT).
 target_link_libraries(History PRIVATE
@@ -38,16 +38,33 @@ if(BUILD_TESTING)
   target_link_libraries(history_url_tests PRIVATE ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
   add_test(NAME history-url COMMAND history_url_tests)
 
+  set(_parse_runner "${CMAKE_CURRENT_BINARY_DIR}/parse_test_runner.cc")
+  add_custom_command(OUTPUT "${_parse_runner}"
+    COMMAND "${CMAKE_SOURCE_DIR}/bin/gen_test" "${CMAKE_CURRENT_SOURCE_DIR}/tests/t_git_parse.cc" > "${_parse_runner}"
+    DEPENDS tests/t_git_parse.cc src/git_parse.h "${CMAKE_SOURCE_DIR}/bin/gen_test")
+  add_executable(history_parse_tests "${_parse_runner}" src/git_parse.cc)
+  target_link_libraries(history_parse_tests PRIVATE ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
+  add_test(NAME history-parse COMMAND history_parse_tests)
+
   find_program(HISTORY_TEST_GIT_EXECUTABLE git)
   if(HISTORY_TEST_GIT_EXECUTABLE)
     set(_repository_runner "${CMAKE_CURRENT_BINARY_DIR}/repository_test_runner.mm")
     add_custom_command(OUTPUT "${_repository_runner}"
       COMMAND "${CMAKE_SOURCE_DIR}/bin/gen_test" "${CMAKE_CURRENT_SOURCE_DIR}/tests/t_git_repository.mm" > "${_repository_runner}"
       DEPENDS tests/t_git_repository.mm src/git_repository.h "${CMAKE_SOURCE_DIR}/bin/gen_test")
-    add_executable(history_repository_tests "${_repository_runner}" src/git_repository.mm)
+    add_executable(history_repository_tests "${_repository_runner}" src/git_repository.mm src/git_parse.cc)
     target_compile_definitions(history_repository_tests PRIVATE HISTORY_TEST_GIT="${HISTORY_TEST_GIT_EXECUTABLE}")
     target_link_libraries(history_repository_tests PRIVATE io ns text ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
     add_test(NAME history-repository COMMAND history_repository_tests)
+
+    set(_stream_runner "${CMAKE_CURRENT_BINARY_DIR}/stream_test_runner.mm")
+    add_custom_command(OUTPUT "${_stream_runner}"
+      COMMAND "${CMAKE_SOURCE_DIR}/bin/gen_test" "${CMAKE_CURRENT_SOURCE_DIR}/tests/t_log_stream.mm" > "${_stream_runner}"
+      DEPENDS tests/t_log_stream.mm src/HistoryLogStream.h src/git_parse.h "${CMAKE_SOURCE_DIR}/bin/gen_test")
+    add_executable(history_stream_tests "${_stream_runner}" src/HistoryLogStream.mm src/git_repository.mm src/git_parse.cc)
+    target_compile_definitions(history_stream_tests PRIVATE HISTORY_TEST_GIT="${HISTORY_TEST_GIT_EXECUTABLE}")
+    target_link_libraries(history_stream_tests PRIVATE io ns text ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
+    add_test(NAME history-stream COMMAND history_stream_tests)
   endif()
 
   # Runs the signed app binary (hardened runtime, real entitlements).

@@ -18,6 +18,8 @@ namespace io
 	// takes NULL-terminated list of arguments
 	std::string exec (std::string const cmd, ...);
 	std::string exec (std::map<std::string, std::string> const& environment, std::string const cmd, ...);
+	// The command and its arguments; NULL_STR when it fails or times out, as above.
+	std::string exec (std::map<std::string, std::string> const& environment, std::vector<std::string> const& command);
 
 } /* io */
 

@@ -1,7 +1,7 @@
 # History: a Git branch and worktree visualizer
 
 **Date:** 2026-12-06
-**Status:** approved 2026-12-06; phase 0 in progress
+**Status:** approved 2026-12-06; phases 0–1 done, phase 2 next
 **Branch:** `feature/history`
 
 ## Why
@@ -77,7 +77,7 @@ never contacts a remote:
 | Changed files: normal commit | `git diff-tree -r -z --no-commit-id --numstat -M <hash>^1 <hash>` |
 | Changed files: merge | the same, against the first parent: `<hash>^1 <hash>`. A single-commit `diff-tree` lists nothing for a merge (confirmed). |
 | Changed files: root commit | `git diff-tree -r -z --no-commit-id --numstat --root <hash>` |
-| Changed files: blobs missing | the same with `--name-status`, which needs only trees; counts are shown as unavailable |
+| Changed files: blobs missing | `--raw` alone and without `-M`: it needs only trees. Counts are shown as unavailable, and a rename shows as a delete and an add, since rename detection compares contents (confirmed on a partial clone). |
 | Search | `git log --format=%H -i --grep / --author … <shown tips>`; a hash prefix via `git rev-parse --verify --quiet <prefix>^{commit}` |
 
 **Formats.** In `-z --numstat`, a binary file has `-` for both counts and shows
@@ -216,6 +216,19 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
 | 5 | **Commit detail** | Message, parents and files match `git show --stat` for a normal commit, a merge, the root commit, and a rename |
 | 6 | **Live update and actions** | A commit, a new branch, or `git worktree add` in a terminal shows within ~1 s with the selection kept; every context-menu action works |
 | 7 | **Docs:** `docs/history.md`, manual checklist entries, menu text | Docs match the behaviour |
+
+## Progress
+
+- **Phase 0, 2026-12-06:** done, commit `f419f2390`.
+- **Phase 1, 2026-12-06:** done.
+  - `git_parse` holds the pure parsers. `git_repository` holds the snapshot,
+    ahead/behind, commit detail, search and hash prefix lookup.
+    `HistoryLogStream` is the streaming reader.
+  - Repository paths are canonicalised with `realpath`, so one repository has
+    one window whether it's reached via `/var`, `/private/var` or a symlink.
+  - `io::exec` gained an overload taking an argument vector.
+  - Tests: `history-parse`, `history-repository` (including a partial clone),
+    and `history-stream`, which uses a 3,060-commit fast-import fixture.
 
 ## Risks
 

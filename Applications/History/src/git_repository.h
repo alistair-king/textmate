@@ -2,8 +2,10 @@
 #define GIT_REPOSITORY_H_W4N9KD2P
 
 #import <Foundation/Foundation.h>
+#include "git_parse.h"
 #include <map>
 #include <string>
+#include <vector>
 
 // Reads a Git repository for History. Every command runs offline and changes
 // nothing: no lazy fetching of missing objects in partial clones, no optional
@@ -23,6 +25,41 @@ namespace history {
 
 	// The repository containing `path`, or NO when it is in none (or git fails).
 	BOOL resolve_repository (NSString* git, NSString* path, repository_t* repository);
+
+	// Everything below runs git against `commonDir` (repository_t::commonDir)
+	// and returns false or empty when git fails; nothing is fetched or written.
+
+	struct snapshot_t
+	{
+		std::vector<worktree_t> worktrees;
+		std::vector<ref_t> refs;  // branches, remote-tracking branches, tags
+		std::string base;         // full name of the default base branch; may be empty
+	};
+	bool read_snapshot (NSString* git, NSString* commonDir, snapshot_t* snapshot);
+
+	// Commits on `branch` but not `base` (ahead), and the reverse (behind).
+	bool ahead_behind (NSString* git, NSString* commonDir, std::string const& base, std::string const& branch, int* ahead, int* behind);
+
+	struct commit_detail_t
+	{
+		std::string message;              // the full message
+		bool message_available = false;
+		std::vector<file_change_t> files; // against the first parent; for a root commit, everything
+		bool files_available   = false;   // false when the trees are missing (partial clone)
+		bool counts_available  = false;   // false when blobs are missing: no +/− counts, and renames show as D and A
+	};
+	commit_detail_t read_commit_detail (NSString* git, NSString* commonDir, commit_t const& commit);
+
+	// Commits matching `text` (fixed string, ignoring case) in the history of
+	// `tips`, in the graph's order, at most `limit`.
+	enum class search_field_t { message, author };
+	std::vector<std::string> search_commits (NSString* git, NSString* commonDir, search_field_t field, std::string const& text, std::vector<std::string> const& tips, bool firstParent, size_t limit);
+
+	// The commit a hash prefix (4–40 hex digits) names, or empty.
+	std::string commit_for_prefix (NSString* git, NSString* commonDir, std::string const& prefix);
+
+	// The arguments for `git log` over `tips` (the graph's traversal), without the git executable.
+	std::vector<std::string> log_arguments (NSString* commonDir, std::vector<std::string> const& tips, bool firstParent);
 
 } /* history */
 
