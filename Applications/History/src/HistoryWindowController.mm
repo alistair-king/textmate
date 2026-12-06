@@ -1,6 +1,7 @@
 #import "HistoryWindowController.h"
 #import "HistoryModel.h"
 #import "HistoryGraphView.h"
+#import "HistorySidebar.h"
 #import <ns/ns.h>
 
 static NSUserInterfaceItemIdentifier const kGraphColumn       = @"graph";
@@ -9,7 +10,7 @@ static NSUserInterfaceItemIdentifier const kAuthorColumn      = @"author";
 static NSUserInterfaceItemIdentifier const kDateColumn        = @"date";
 static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 
-@interface HistoryWindowController () <NSTableViewDataSource, NSTableViewDelegate, HistoryModelDelegate>
+@interface HistoryWindowController () <NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, HistoryModelDelegate, HistorySidebarDelegate>
 @end
 
 @implementation HistoryWindowController
@@ -18,6 +19,15 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	NSTableView* _tableView;
 	NSTextField* _status;
 	NSProgressIndicator* _spinner;
+	HistorySidebar* _sidebar;
+	NSSearchField* _searchField;
+	NSButton* _worktreesOnly;
+	NSButton* _firstParent;
+
+	NSString* _searchText;            // what the matches are for; nil without a search
+	std::set<std::string> _matches;
+	BOOL _searching;                  // matches are on their way
+	int _pendingFind;                 // ±1: find the next or previous match once more rows load
 }
 
 - (instancetype)initWithGit:(NSString*)git commonDir:(NSString*)commonDir name:(NSString*)name worktree:(NSString*)worktree
@@ -32,13 +42,17 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 		window.tabbingMode = NSWindowTabbingModeDisallowed;
 		[window center];
 		window.frameAutosaveName = @"HistoryWindow";
+
+		_sidebar = [[HistorySidebar alloc] initWithGit:git commonDir:commonDir];
+		_sidebar.delegate = self;
 		[self createViews];
 
 		_model = [[HistoryModel alloc] initWithGit:git commonDir:commonDir queue:dispatch_get_main_queue()];
 		_model.delegate = self;
-		[_spinner startAnimation:self];
-		_status.stringValue = @"Reading history…";
+		_model.filter   = [HistoryModel savedFilterForRepository:commonDir];
+		[self filterDidChange];
 		[_model reload];
+		[self updateStatus];
 	}
 	return self;
 }
@@ -89,15 +103,35 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	_spinner.controlSize = NSControlSizeSmall;
 	_spinner.displayedWhenStopped = NO;
 
-	NSView* content = self.window.contentView;
-	for(NSView* view in @[ scrollView, _status, _spinner ])
+	_searchField = [NSSearchField new];
+	_searchField.placeholderString = @"Message, author or hash";
+	_searchField.sendsWholeSearchString = YES; // searches on Return, not on every key
+	_searchField.target = self;
+	_searchField.action = @selector(search:);
+	_searchField.toolTip = @"Return finds the next match, Shift-Return the previous one";
+	_worktreesOnly = [NSButton checkboxWithTitle:@"Worktree branches only" target:self action:@selector(toggleWorktreesOnly:)];
+	_worktreesOnly.toolTip = @"Show only branches checked out in a worktree, and the base branch";
+	_firstParent = [NSButton checkboxWithTitle:@"First parent only" target:self action:@selector(toggleFirstParent:)];
+	_firstParent.toolTip = @"Follow only the first parent of merges";
+	NSStackView* bar = [NSStackView stackViewWithViews:@[ _searchField, _worktreesOnly, _firstParent ]];
+	bar.spacing = 12;
+	bar.edgeInsets = NSEdgeInsetsMake(6, 10, 6, 10);
+	[_searchField.widthAnchor constraintGreaterThanOrEqualToConstant:160].active = YES;
+	[_searchField setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	NSView* graphPane = [NSView new];
+	for(NSView* view in @[ bar, scrollView, _status, _spinner ])
 	{
 		view.translatesAutoresizingMaskIntoConstraints = NO;
-		[content addSubview:view];
+		[graphPane addSubview:view];
 	}
+	NSView* content = graphPane;
 	[_status setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
 	[NSLayoutConstraint activateConstraints:@[
-		[scrollView.topAnchor constraintEqualToAnchor:content.topAnchor],
+		[bar.topAnchor constraintEqualToAnchor:content.topAnchor],
+		[bar.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+		[bar.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+		[scrollView.topAnchor constraintEqualToAnchor:bar.bottomAnchor],
 		[scrollView.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
 		[scrollView.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
 		[_spinner.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:10],
@@ -107,6 +141,19 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 		[_status.topAnchor constraintEqualToAnchor:scrollView.bottomAnchor constant:5],
 		[_status.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-6],
 	]];
+
+	NSSplitView* splitView = [NSSplitView new];
+	splitView.vertical = YES;
+	splitView.dividerStyle = NSSplitViewDividerStyleThin;
+	splitView.delegate = self;
+	[splitView addArrangedSubview:_sidebar.view];
+	[splitView addArrangedSubview:graphPane];
+	[splitView setHoldingPriority:NSLayoutPriorityDefaultLow + 10 forSubviewAtIndex:0]; // the graph takes resizing
+	[_sidebar.view.widthAnchor constraintGreaterThanOrEqualToConstant:150].active = YES;
+	[graphPane.widthAnchor constraintGreaterThanOrEqualToConstant:350].active = YES;
+	self.window.contentView = splitView;
+	[splitView setPosition:230 ofDividerAtIndex:0];
+	splitView.autosaveName = @"HistorySplitView";
 }
 
 - (void)dealloc
@@ -115,6 +162,11 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 }
 
 // MARK: - Model
+
+- (void)historyModelDidReadSnapshot:(HistoryModel*)model
+{
+	[_sidebar setSnapshot:model.snapshot];
+}
 
 - (void)historyModel:(HistoryModel*)model didLoadRowsFrom:(NSUInteger)first
 {
@@ -126,16 +178,176 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	CGFloat width = 12 + MAX(model.graphWidth, 1) * kHistoryLaneWidth;
 	if(width > graph.width)
 		graph.width = width;
-	if(!model.finished)
-		_status.stringValue = [NSString stringWithFormat:@"%@ commits loaded…", [NSNumberFormatter localizedStringFromNumber:@(model.count) numberStyle:NSNumberFormatterDecimalStyle]];
+	[self updateStatus];
 	[self scrolled:nil]; // a short first page may already be all that shows
+	if(_pendingFind)
+		[self findMatch:_pendingFind > 0];
 }
 
 - (void)historyModel:(HistoryModel*)model didFinishWithError:(NSString*)error
 {
-	[_spinner stopAnimation:self];
-	NSString* count = [NSNumberFormatter localizedStringFromNumber:@(model.count) numberStyle:NSNumberFormatterDecimalStyle];
-	_status.stringValue = error ? [NSString stringWithFormat:@"Couldn’t read the history: %@", error] : [NSString stringWithFormat:@"%@ commit%@", count, model.count == 1 ? @"" : @"s"];
+	[self updateStatus];
+	if(_pendingFind)
+		[self findMatch:_pendingFind > 0];
+}
+
+- (void)updateStatus
+{
+	NSString* count = [NSNumberFormatter localizedStringFromNumber:@(_model.count) numberStyle:NSNumberFormatterDecimalStyle];
+	NSString* status;
+	if(_model.error)
+		status = [NSString stringWithFormat:@"Couldn’t read the history: %@", _model.error];
+	else if(_model.finished)
+		status = _model.count == 0 ? @"Nothing shown: everything is hidden" : [NSString stringWithFormat:@"%@ commit%@", count, _model.count == 1 ? @"" : @"s"];
+	else
+		status = _model.count == 0 ? @"Reading history…" : [NSString stringWithFormat:@"%@ commits loaded…", count];
+
+	if(_searching)
+		status = [status stringByAppendingString:@" — searching…"];
+	else if(_searchText && _matches.empty())
+		status = [status stringByAppendingString:@" — no matches"];
+	else if(_searchText)
+		status = [status stringByAppendingFormat:@" — %@ match%@%@", [NSNumberFormatter localizedStringFromNumber:@(_matches.size()) numberStyle:NSNumberFormatterDecimalStyle], _matches.size() == 1 ? @"" : @"es", _matches.size() >= 1000 ? @" or more" : @""];
+	_status.stringValue = status;
+
+	if(!_model.finished || _searching || _pendingFind)
+			[_spinner startAnimation:self];
+	else	[_spinner stopAnimation:self];
+}
+
+// MARK: - Filters
+
+- (void)sidebarDidChangeFilter:(HistorySidebar*)sidebar
+{
+	_model.filter = sidebar.filter;
+	[self filterDidChange];
+}
+
+- (void)toggleWorktreesOnly:(NSButton*)sender
+{
+	history::filter_t filter = _model.filter;
+	filter.worktrees_only = sender.state == NSControlStateValueOn;
+	_model.filter = filter;
+	[self filterDidChange];
+}
+
+- (void)toggleFirstParent:(NSButton*)sender
+{
+	history::filter_t filter = _model.filter;
+	filter.first_parent = sender.state == NSControlStateValueOn;
+	_model.filter = filter;
+	[self filterDidChange];
+}
+
+// The model's filter changed: show and remember it, and search what is now shown.
+- (void)filterDidChange
+{
+	history::filter_t filter = _model.filter;
+	_sidebar.filter      = filter;
+	_worktreesOnly.state = filter.worktrees_only ? NSControlStateValueOn : NSControlStateValueOff;
+	_firstParent.state   = filter.first_parent ? NSControlStateValueOn : NSControlStateValueOff;
+	[HistoryModel saveFilter:filter forRepository:_commonDir];
+	_pendingFind = 0;
+	if(_searchText)
+		[self startSearch:_searchText thenFind:NO];
+	[self updateStatus];
+}
+
+// MARK: - Search
+
+- (void)search:(NSSearchField*)sender
+{
+	NSString* text = [sender.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	BOOL backward = (NSApp.currentEvent.modifierFlags & NSEventModifierFlagShift) != 0;
+	if(text.length == 0)
+	{
+		_searchText = nil;
+		_matches.clear();
+		_searching = NO;
+		_pendingFind = 0;
+		[self updateStatus];
+	}
+	else if([text isEqualToString:_searchText] && !_searching)
+	{
+		[self findMatch:!backward];
+	}
+	else
+	{
+		[self startSearch:text thenFind:YES];
+	}
+}
+
+- (void)startSearch:(NSString*)text thenFind:(BOOL)find
+{
+	_searchText = text;
+	_searching  = YES;
+	_matches.clear();
+	_pendingFind = 0;
+	__weak HistoryWindowController* weakSelf = self;
+	[_model search:text completion:^(std::set<std::string> const& matches){
+		HistoryWindowController* controller = weakSelf;
+		if(!controller)
+			return;
+		controller->_matches   = matches;
+		controller->_searching = NO;
+		[controller updateStatus];
+		if(find)
+			[controller findMatch:YES];
+	}];
+	[self updateStatus];
+}
+
+// Selects the next (or previous) match after the selection, loading more
+// history while none is loaded, and wrapping around at the end.
+- (void)findMatch:(BOOL)forward
+{
+	_pendingFind = 0;
+	if(_matches.empty())
+		return [self updateStatus];
+
+	NSInteger count = _model.count, selected = _tableView.selectedRow;
+	auto matchesRow = [&](NSInteger row){ return _matches.count([_model commitAtRow:row].id) != 0; };
+	NSInteger found = -1;
+	if(forward)
+	{
+		for(NSInteger row = selected + 1; row < count && found < 0; ++row)
+			found = matchesRow(row) ? row : -1;
+	}
+	else
+	{
+		for(NSInteger row = selected - 1; row >= 0 && found < 0; --row)
+			found = matchesRow(row) ? row : -1;
+	}
+
+	if(found < 0 && !_model.finished) // further on, or (going back) wrapping to the end
+	{
+		_pendingFind = forward ? 1 : -1;
+		[_model loadMore];
+		return [self updateStatus];
+	}
+	if(found < 0) // wrap around
+	{
+		if(forward)
+		{
+			for(NSInteger row = 0; row <= selected && row < count && found < 0; ++row)
+				found = matchesRow(row) ? row : -1;
+		}
+		else
+		{
+			for(NSInteger row = count - 1; row >= selected && row >= 0 && found < 0; --row)
+				found = matchesRow(row) ? row : -1;
+		}
+	}
+	if(found >= 0)
+	{
+		[_tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:found] byExtendingSelection:NO];
+		[_tableView scrollRowToVisible:found];
+	}
+	else
+	{
+		NSBeep(); // matches outside this view, e.g. a hash on a hidden branch
+	}
+	[self updateStatus];
 }
 
 - (void)scrolled:(NSNotification*)notification

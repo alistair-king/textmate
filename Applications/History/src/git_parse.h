@@ -50,6 +50,14 @@ namespace history {
 	// first), else the first of main, master, develop; empty when there is none.
 	std::string default_base (std::vector<ref_t> const& refs, std::vector<std::string> const& remote_heads);
 
+	// What History reads before the log: worktrees, refs and the default base.
+	struct snapshot_t
+	{
+		std::vector<worktree_t> worktrees;
+		std::vector<ref_t> refs;  // branches, remote-tracking branches, tags
+		std::string base;         // full name of the default base branch; may be empty
+	};
+
 	struct commit_t
 	{
 		std::string id;

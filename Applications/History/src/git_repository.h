@@ -29,12 +29,6 @@ namespace history {
 	// Everything below runs git against `commonDir` (repository_t::commonDir)
 	// and returns false or empty when git fails; nothing is fetched or written.
 
-	struct snapshot_t
-	{
-		std::vector<worktree_t> worktrees;
-		std::vector<ref_t> refs;  // branches, remote-tracking branches, tags
-		std::string base;         // full name of the default base branch; may be empty
-	};
 	bool read_snapshot (NSString* git, NSString* commonDir, snapshot_t* snapshot);
 
 	// Commits on `branch` but not `base` (ahead), and the reverse (behind).

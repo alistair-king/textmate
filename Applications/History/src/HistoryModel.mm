@@ -1,6 +1,7 @@
 #import "HistoryModel.h"
 #import "HistoryLogStream.h"
 #import <os/log.h>
+#import <ns/ns.h>
 #include <map>
 
 @implementation HistoryModel
@@ -14,7 +15,10 @@
 	history::graph_layout_t _layout;
 	std::vector<history::commit_t> _commits;
 	std::vector<history::graph_row_t> _rows;
+	std::map<std::string, NSUInteger> _rowOfCommit;
 	BOOL _requesting; // a page is on its way
+	BOOL _haveSnapshot;
+	NSUInteger _searches;
 	CFAbsoluteTime _started;
 }
 
@@ -40,6 +44,12 @@
 - (history::graph_row_t const&)graphRowAtRow:(NSUInteger)row { return _rows[row]; }
 - (history::snapshot_t const&)snapshot                       { return _snapshot; }
 
+- (NSInteger)rowForCommit:(std::string const&)commit
+{
+	auto it = _rowOfCommit.find(commit);
+	return it == _rowOfCommit.end() ? -1 : NSInteger(it->second);
+}
+
 - (std::vector<history::label_t> const&)labelsAtRow:(NSUInteger)row
 {
 	static std::vector<history::label_t> const none;
@@ -59,9 +69,12 @@
 			HistoryModel* model = weakSelf;
 			if(!model || model->_generation != generation)
 				return; // superseded by a later reload
-			if(ok)
-					[model startWithSnapshot:*snapshot];
-			else	[model failWithError:@"Could not read the repository’s branches and worktrees."];
+			if(!ok)
+				return [model failWithError:@"Could not read the repository’s branches and worktrees."];
+			model->_snapshot = *snapshot;
+			model->_haveSnapshot = YES;
+			[model.delegate historyModelDidReadSnapshot:model];
+			[model restart];
 		});
 	});
 }
@@ -73,31 +86,36 @@
 	[_delegate historyModel:self didFinishWithError:error];
 }
 
-- (void)startWithSnapshot:(history::snapshot_t const&)snapshot
+- (void)setFilter:(history::filter_t)filter
+{
+	if(filter == _filter)
+		return;
+	_filter = filter;
+	if(_haveSnapshot)
+		[self restart];
+}
+
+- (void)restart
 {
 	[_stream cancel];
-	_snapshot = snapshot;
-	_labels   = [self labelsForSnapshot:snapshot];
+	_stream   = nil;
+	_labels   = [self labelsForSnapshot:_snapshot];
 	_layout   = { };
 	_commits.clear();
 	_rows.clear();
+	_rowOfCommit.clear();
 	_graphWidth = 0;
 	_finished   = NO;
 	_error      = nil;
 	_started    = CFAbsoluteTimeGetCurrent();
 	[_delegate historyModel:self didLoadRowsFrom:0];
 
-	// Every branch, remote-tracking branch and tag (tags on trees or blobs are
-	// skipped by git), and the commits detached worktrees are on.
-	std::vector<std::string> revisions = { "--branches", "--remotes", "--tags" };
-	for(auto const& worktree : snapshot.worktrees)
-	{
-		if(worktree.detached && !worktree.head.empty())
-			revisions.push_back(worktree.head);
-	}
+	std::vector<std::string> revisions = history::revisions(_snapshot, _filter);
+	if(revisions.empty()) // everything hidden
+		return [self append:{ } finished:YES error:nil];
 
 	__weak HistoryModel* weakSelf = self;
-	_stream = [[HistoryLogStream alloc] initWithGit:_git arguments:history::log_arguments(_commonDir, revisions, false) queue:_queue handler:^(std::vector<history::commit_t> const& commits, BOOL finished, NSString* error){
+	_stream = [[HistoryLogStream alloc] initWithGit:_git arguments:history::log_arguments(_commonDir, revisions, _filter.first_parent) queue:_queue handler:^(std::vector<history::commit_t> const& commits, BOOL finished, NSString* error){
 		[weakSelf append:commits finished:finished error:error];
 	}];
 	_requesting = YES;
@@ -113,13 +131,13 @@
 		std::string folder = worktree.path.substr(worktree.path.rfind('/') + 1);
 		if(!worktree.branch.empty())
 			checkedOut[worktree.branch] = folder;
-		else if(worktree.detached && !worktree.head.empty())
+		else if(history::shows_detached(_filter, worktree))
 			labels[worktree.head].push_back({ history::label_t::detached, folder });
 	}
 	for(auto const& ref : snapshot.refs)
 	{
-		if(ref.commit.empty())
-			continue; // a tag on a tree or blob
+		if(!history::shows_ref(snapshot, _filter, ref))
+			continue;
 		history::label_t label = { ref.kind == history::ref_kind_t::branch ? history::label_t::branch : ref.kind == history::ref_kind_t::remote ? history::label_t::remote : history::label_t::tag, ref.short_name() };
 		auto worktree = checkedOut.find(ref.name);
 		if(worktree != checkedOut.end())
@@ -142,7 +160,8 @@
 		os_log(OS_LOG_DEFAULT, "History: first %zu commits after %.0f ms", commits.size(), (CFAbsoluteTimeGetCurrent() - _started) * 1000);
 	for(auto const& commit : commits)
 	{
-		_rows.push_back(_layout.add(commit.id, history::graph_parents(commit.parents, false)));
+		_rowOfCommit.emplace(commit.id, _commits.size());
+		_rows.push_back(_layout.add(commit.id, history::graph_parents(commit.parents, _filter.first_parent)));
 		_graphWidth = std::max(_graphWidth, _rows.back().width);
 		_commits.push_back(commit);
 	}
@@ -161,9 +180,91 @@
 
 - (void)showingRow:(NSUInteger)row
 {
-	if(_finished || _requesting || !_stream || row + _pageSize / 2 < _commits.size())
+	if(row + _pageSize / 2 >= _commits.size())
+		[self loadMore];
+}
+
+- (void)loadMore
+{
+	if(_finished || _requesting || !_stream)
 		return;
 	_requesting = YES;
 	[_stream requestCommits:_pageSize];
+}
+
+// MARK: - Search
+
+- (void)search:(NSString*)text completion:(void(^)(std::set<std::string> const& matches))completion
+{
+	NSUInteger search = ++_searches;
+	NSString* git = _git, *commonDir = _commonDir;
+	std::string query = to_s([text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
+	std::vector<std::string> revisions = history::revisions(_snapshot, _filter);
+	bool firstParent = _filter.first_parent;
+	__weak HistoryModel* weakSelf = self;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		auto matches = std::make_shared<std::set<std::string>>();
+		size_t const limit = 1000;
+		for(auto field : { history::search_field_t::message, history::search_field_t::author })
+		{
+			for(auto const& id : history::search_commits(git, commonDir, field, query, revisions, firstParent, limit))
+				matches->insert(id);
+		}
+		std::string commit = history::commit_for_prefix(git, commonDir, query);
+		if(!commit.empty())
+			matches->insert(commit);
+		dispatch_async(_queue, ^{
+			HistoryModel* model = weakSelf;
+			if(model && model->_searches == search)
+				completion(*matches);
+		});
+	});
+}
+
+// MARK: - Saved filters
+
+static NSString* const kFiltersKey = @"HistoryFilters"; // common Git folder → filter
+
+static NSArray<NSNumber*>* KindNumbers (std::set<history::ref_kind_t> const& kinds)
+{
+	NSMutableArray* res = [NSMutableArray array];
+	for(auto kind : kinds)
+		[res addObject:@(int(kind))];
+	return res;
+}
+
++ (history::filter_t)savedFilterForRepository:(NSString*)commonDir
+{
+	history::filter_t filter;
+	NSDictionary* saved = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kFiltersKey] objectForKey:commonDir];
+	if(![saved isKindOfClass:NSDictionary.class])
+		return filter;
+	for(NSString* name in saved[@"hidden"])
+		filter.hidden.insert(to_s(name));
+	for(NSNumber* kind in saved[@"hiddenKinds"])
+	{
+		if(kind.intValue >= int(history::ref_kind_t::branch) && kind.intValue <= int(history::ref_kind_t::tag))
+			filter.hidden_kinds.insert(history::ref_kind_t(kind.intValue));
+	}
+	filter.worktrees_only = [saved[@"worktreesOnly"] boolValue];
+	filter.first_parent   = [saved[@"firstParent"] boolValue];
+	filter.base           = to_s(saved[@"base"] ?: @"");
+	return filter;
+}
+
++ (void)saveFilter:(history::filter_t const&)filter forRepository:(NSString*)commonDir
+{
+	NSMutableArray* hidden = [NSMutableArray array];
+	for(auto const& name : filter.hidden)
+		[hidden addObject:to_ns(name)];
+	NSMutableDictionary* filters = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kFiltersKey] mutableCopy] ?: [NSMutableDictionary dictionary];
+	filters[commonDir] = @{
+		@"hidden":        hidden,
+		@"hiddenKinds":   KindNumbers(filter.hidden_kinds),
+		@"worktreesOnly": @(filter.worktrees_only),
+		@"firstParent":   @(filter.first_parent),
+		@"base":          to_ns(filter.base),
+	};
+	[NSUserDefaults.standardUserDefaults setObject:filters forKey:kFiltersKey];
 }
 @end

@@ -1,4 +1,4 @@
-add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm src/history_graph.cc src/HistoryModel.mm src/HistoryGraphView.mm)
+add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm src/history_graph.cc src/history_filter.cc src/HistoryModel.mm src/HistoryGraphView.mm src/HistorySidebar.mm)
 # OakSystem, Preferences and settings: TextMate's support folder and settings,
 # as Compare uses them, so Git is found as TextMate finds it (TM_GIT).
 target_link_libraries(History PRIVATE
@@ -46,6 +46,14 @@ if(BUILD_TESTING)
   target_link_libraries(history_parse_tests PRIVATE ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
   add_test(NAME history-parse COMMAND history_parse_tests)
 
+  set(_filter_runner "${CMAKE_CURRENT_BINARY_DIR}/filter_test_runner.cc")
+  add_custom_command(OUTPUT "${_filter_runner}"
+    COMMAND "${CMAKE_SOURCE_DIR}/bin/gen_test" "${CMAKE_CURRENT_SOURCE_DIR}/tests/t_history_filter.cc" > "${_filter_runner}"
+    DEPENDS tests/t_history_filter.cc src/history_filter.h "${CMAKE_SOURCE_DIR}/bin/gen_test")
+  add_executable(history_filter_tests "${_filter_runner}" src/history_filter.cc)
+  target_link_libraries(history_filter_tests PRIVATE ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
+  add_test(NAME history-filter COMMAND history_filter_tests)
+
   find_program(HISTORY_TEST_GIT_EXECUTABLE git)
   if(HISTORY_TEST_GIT_EXECUTABLE)
     set(_repository_runner "${CMAKE_CURRENT_BINARY_DIR}/repository_test_runner.mm")
@@ -77,7 +85,7 @@ if(BUILD_TESTING)
     add_test(NAME history-graph COMMAND history_graph_tests)
 
     # The model over a real repository; also `history_model_tests --benchmark <git dir>`.
-    add_executable(history_model_tests tests/model_tests.mm src/HistoryModel.mm src/HistoryLogStream.mm src/git_repository.mm src/git_parse.cc src/history_graph.cc)
+    add_executable(history_model_tests tests/model_tests.mm src/HistoryModel.mm src/HistoryLogStream.mm src/git_repository.mm src/git_parse.cc src/history_graph.cc src/history_filter.cc)
     target_compile_definitions(history_model_tests PRIVATE HISTORY_TEST_GIT="${HISTORY_TEST_GIT_EXECUTABLE}")
     target_link_libraries(history_model_tests PRIVATE io ns text ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
     add_test(NAME history-model COMMAND history_model_tests)

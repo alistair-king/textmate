@@ -1,7 +1,7 @@
 # History: a Git branch and worktree visualizer
 
 **Date:** 2026-12-06
-**Status:** approved 2026-12-06; phases 0–3 done, phase 4 in progress
+**Status:** approved 2026-12-06; phases 0–3 done, phase 4 built and awaiting review
 **Branch:** `feature/history`
 
 ## Why
@@ -242,7 +242,7 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
     roots, first-parent), 20 random graphs, and this repository's 6,446
     commits. Two deliberate breakages of the layout were caught.
 
-- **Phase 3, 2026-12-06:** done; drawing confirmed by the user in the running app.
+- **Phase 3, 2026-12-06:** done, commit `4a1415129`; drawing confirmed by the user in the running app.
   - `HistoryModel` reads `--branches --remotes --tags` plus detached worktree
     heads, so tags on trees are skipped by git and there's no argv limit.
     Labels are pills; a branch checked out in a worktree shows the folder.
@@ -259,6 +259,29 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
 
     **Open:** the large-repository benchmark. The user hasn't picked a
     repository yet (CPython, Linux, or a local one).
+
+- **Phase 4, 2026-12-06:** built, awaiting review in the running app.
+  - `history_filter` turns the choices into `git log` revisions. Hidden refs
+    are left out with `--exclude=<name below refs/heads/, refs/remotes/ or
+    refs/tags/>` before `--branches`, `--remotes` or `--tags`, so hiding
+    thousands of tags adds no arguments when the whole section is hidden.
+    Checked on Git 2.54: `--exclude` matches whole names only (`feat` doesn't
+    hide `feature`, `a` doesn't hide `a/b`), and excluding everything gives an
+    empty log, not `HEAD`. When nothing is shown, git isn't run at all.
+  - Hidden refs lose their labels too. A hidden branch's commits still show
+    when another shown ref reaches them.
+  - "Worktree branches only" walks worktree branches, detached worktrees and
+    the base, and disables the Branches, Remote Branches and Tags checkboxes.
+  - Search runs `--grep` and `--author` (fixed strings, ignoring case, at
+    most 1,000 each) over the same revisions and mode, plus a hash prefix.
+    Return selects the next match and Shift-Return the previous one, loading
+    more history as needed and wrapping at the end.
+  - The sidebar counts each local branch against the base in the background;
+    a branch's or remote branch's context menu has *Use as Base Branch*.
+  - Choices are saved per common Git folder under `HistoryFilters`.
+  - Tests: `history-filter` (the revision and label rules) and `history-model`
+    (counts for each option on a fixture with a merge, search, superseded
+    searches, saved filters).
 
 ## Risks
 

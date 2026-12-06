@@ -1,6 +1,8 @@
 #import <Foundation/Foundation.h>
 #import "git_repository.h"
 #import "history_graph.h"
+#import "history_filter.h"
+#include <set>
 
 namespace history {
 
@@ -19,6 +21,8 @@ namespace history {
 @class HistoryModel;
 
 @protocol HistoryModelDelegate <NSObject>
+// The refs and worktrees were read (before the rows that follow).
+- (void)historyModelDidReadSnapshot:(HistoryModel*)model;
 // Rows were appended (from `first`), or everything was reloaded (first == 0).
 - (void)historyModel:(HistoryModel*)model didLoadRowsFrom:(NSUInteger)first;
 // Loading finished, or failed with `error`.
@@ -37,6 +41,20 @@ namespace history {
 - (void)reload;
 // The table shows up to `row`: read more if that is near the end of what is loaded.
 - (void)showingRow:(NSUInteger)row;
+// Reads the next page, if there is one and none is on its way.
+- (void)loadMore;
+
+// What is shown. Setting a different filter starts the history again from the same snapshot.
+@property (nonatomic) history::filter_t filter;
+// Filters are remembered per repository (common Git folder).
++ (history::filter_t)savedFilterForRepository:(NSString*)commonDir;
++ (void)saveFilter:(history::filter_t const&)filter forRepository:(NSString*)commonDir;
+
+// Commits shown by the filter whose message or author contains `text`
+// (ignoring case), or whose hash starts with it. A later search supersedes
+// an earlier one's completion.
+- (void)search:(NSString*)text completion:(void(^)(std::set<std::string> const& matches))completion;
+- (NSInteger)rowForCommit:(std::string const&)commit; // -1 when not loaded
 
 @property (nonatomic, readonly) NSUInteger count;     // rows loaded
 @property (nonatomic, readonly) BOOL finished;        // everything is loaded

@@ -20,6 +20,10 @@ static int failures = 0;
 @end
 
 @implementation ModelObserver
+- (void)historyModelDidReadSnapshot:(HistoryModel*)model
+{
+}
+
 - (void)historyModel:(HistoryModel*)model didLoadRowsFrom:(NSUInteger)first
 {
 	if(first == 0 && model.count == 0)
@@ -63,8 +67,8 @@ static NSString* Git (NSArray* arguments, NSString* folder = nil)
 	return task.terminationStatus == 0 ? [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : nil;
 }
 
-// 2,500 commits on main by fast-import, a branch "side" off commit 100, a tag,
-// and a detached worktree on main~10.
+// 2,500 commits on main by fast-import, a branch "side" off commit 100, a
+// branch "topic" merging side into main, a tag, and a detached worktree on main~10.
 static NSString* Fixture ()
 {
 	char real[PATH_MAX];
@@ -78,6 +82,7 @@ static NSString* Fixture ()
 	for(int i = 1; i <= 2500; ++i)
 		[stream appendFormat:@"commit refs/heads/main\nmark :%d\ncommitter T <t@t> %d +0000\ndata <<END\ncommit %d\nEND\n%@\n", i, 1700000000 + i, i, i > 1 ? [NSString stringWithFormat:@"from :%d\n", i - 1] : @""];
 	[stream appendString:@"commit refs/heads/side\nmark :9999\ncommitter T <t@t> 1800000000 +0000\ndata <<END\nside work\nEND\nfrom :100\n\n"];
+	[stream appendString:@"commit refs/heads/topic\nmark :10000\ncommitter T <t@t> 1800000001 +0000\ndata <<END\nmerge side\nEND\nfrom :2500\nmerge :9999\n\n"];
 	NSTask* import = [NSTask new];
 	import.executableURL = [NSURL fileURLWithPath:@HISTORY_TEST_GIT];
 	import.arguments = @[ @"-C", repo, @"fast-import", @"--quiet" ];
@@ -128,12 +133,12 @@ static void TestPagingAndLabels (NSString* commonDir)
 		firstPage = model.count;
 	CHECK(RunUntil(10, ^{ return observer.finished; }));
 	CHECK(observer.error == nil);
-	CHECK(model.count == 2501); // main and side's own commit
+	CHECK(model.count == 2502); // main, side's own commit and topic's merge
 
 	CHECK(LabelTexts(model, Git(@[ @"--git-dir", commonDir, @"rev-parse", @"main" ]).UTF8String) == std::vector<std::string>({ "main" }));
 	CHECK(LabelTexts(model, Git(@[ @"--git-dir", commonDir, @"rev-parse", @"main~5" ]).UTF8String) == std::vector<std::string>({ "v1" }));
 	CHECK(LabelTexts(model, Git(@[ @"--git-dir", commonDir, @"rev-parse", @"main~10" ]).UTF8String) == std::vector<std::string>({ "detached" }));
-	CHECK(model.graphWidth == 2); // side's lane beside main's
+	CHECK(model.graphWidth >= 2); // side's lane beside main's
 
 	// Every row's graph is drawn from the layout of all rows so far.
 	CHECK([model graphRowAtRow:0].column == 0 || [model graphRowAtRow:0].column == 1);
@@ -148,9 +153,119 @@ static void TestReloadSupersedes (NSString* commonDir)
 	[model reload];
 	[model reload]; // before the first one has read anything
 	CHECK(RunUntil(20, ^{ return observer.finished; }));
-	CHECK(model.count == 2501); // one history, not two appended
+	CHECK(model.count == 2502); // one history, not two appended
 	CHECK(model.generation == 2);
 	CHECK(observer.reloads == 1); // the first reload's snapshot was dropped
+}
+
+// Loads everything with `filter`, returning the row count.
+static NSUInteger LoadAll (NSString* commonDir, history::filter_t const& filter, HistoryModel** modelOut = nil)
+{
+	ModelObserver* observer = [ModelObserver new];
+	HistoryModel* model = [[HistoryModel alloc] initWithGit:@HISTORY_TEST_GIT commonDir:commonDir queue:dispatch_get_main_queue()];
+	model.delegate = observer;
+	model.pageSize = 100000;
+	model.filter = filter;
+	[model reload];
+	CHECK(RunUntil(20, ^{ return observer.finished; }));
+	CHECK(observer.error == nil);
+	if(modelOut)
+		*modelOut = model;
+	return model.count;
+}
+
+static void TestFilters (NSString* commonDir)
+{
+	std::string side = Git(@[ @"--git-dir", commonDir, @"rev-parse", @"side" ]).UTF8String;
+
+	history::filter_t hideSide;
+	hideSide.hidden = { "refs/heads/side" };
+	HistoryModel* model;
+	CHECK(LoadAll(commonDir, hideSide, &model) == 2502); // still reached through topic's merge
+	CHECK(LabelTexts(model, side).empty());              // but not labelled
+
+	history::filter_t firstParent = hideSide;
+	firstParent.first_parent = true;
+	CHECK(LoadAll(commonDir, firstParent, &model) == 2501); // side's commit is only a second parent
+	CHECK(model.graphWidth == 1);
+
+	history::filter_t worktrees; // main (the repository's own worktree), the detached one, and the base
+	worktrees.worktrees_only = true;
+	CHECK(LoadAll(commonDir, worktrees, &model) == 2500);
+	CHECK(LabelTexts(model, Git(@[ @"--git-dir", commonDir, @"rev-parse", @"main~5" ]).UTF8String).empty()); // no tags
+
+	history::filter_t nothing; // every section and the detached worktree hidden
+	nothing.hidden_kinds = { history::ref_kind_t::branch, history::ref_kind_t::remote, history::ref_kind_t::tag };
+	nothing.hidden = { [commonDir.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"detached"].UTF8String };
+	CHECK(LoadAll(commonDir, nothing) == 0);
+
+	// Changing the filter of a loaded model starts again from the same snapshot.
+	LoadAll(commonDir, { }, &model);
+	CHECK(model.count == 2502);
+	ModelObserver* observer = [ModelObserver new]; // the delegate is weak: LoadAll's is gone
+	model.delegate = observer;
+	model.filter = firstParent;
+	CHECK(RunUntil(20, ^{ return observer.finished; }));
+	CHECK(model.count == 2501);
+	CHECK(model.generation == 1); // no new snapshot
+}
+
+static std::set<std::string> Search (HistoryModel* model, NSString* text)
+{
+	__block std::set<std::string> res;
+	__block BOOL done = NO;
+	[model search:text completion:^(std::set<std::string> const& matches){
+		res = matches;
+		done = YES;
+	}];
+	CHECK(RunUntil(10, ^{ return done; }));
+	return res;
+}
+
+static void TestSearch (NSString* commonDir)
+{
+	HistoryModel* model;
+	LoadAll(commonDir, { }, &model);
+	CHECK(Search(model, @"COMMIT 25").size() == 12); // 25, 250–259, 2500: ignoring case
+	CHECK(Search(model, @"side work").size() == 1);
+	std::string third = Git(@[ @"--git-dir", commonDir, @"rev-parse", @"main~3" ]).UTF8String;
+	CHECK(Search(model, @(third.substr(0, 10).c_str())) == std::set<std::string>({ third }));
+	CHECK(Search(model, @"no such text").empty());
+
+	// The filter applies: in first-parent mode side's commit isn't walked.
+	history::filter_t firstParent;
+	firstParent.hidden = { "refs/heads/side" };
+	firstParent.first_parent = true;
+	LoadAll(commonDir, firstParent, &model);
+	CHECK(Search(model, @"side work").empty());
+	CHECK([model rowForCommit:third] >= 0);
+
+	// A later search supersedes an earlier one.
+	__block int completions = 0;
+	[model search:@"commit 1" completion:^(std::set<std::string> const&){ ++completions; }];
+	[model search:@"commit 2" completion:^(std::set<std::string> const&){ completions += 10; }];
+	RunUntil(5, ^{ return (BOOL)(completions >= 10); });
+	RunUntil(0.3, ^{ return NO; });
+	CHECK(completions == 10);
+}
+
+static void TestSavedFilters ()
+{
+	NSString* repository = [@"/nonexistent/" stringByAppendingString:NSUUID.UUID.UUIDString];
+	CHECK([HistoryModel savedFilterForRepository:repository] == history::filter_t());
+	history::filter_t filter;
+	filter.hidden = { "refs/heads/x", "/some/worktree" };
+	filter.hidden_kinds = { history::ref_kind_t::tag };
+	filter.worktrees_only = true;
+	filter.first_parent = true;
+	filter.base = "refs/heads/develop";
+	[HistoryModel saveFilter:filter forRepository:repository];
+	CHECK([HistoryModel savedFilterForRepository:repository] == filter);
+	CHECK([HistoryModel savedFilterForRepository:@"/another"] == history::filter_t());
+
+	NSMutableDictionary* filters = [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"HistoryFilters"] mutableCopy];
+	[filters removeObjectForKey:repository];
+	[NSUserDefaults.standardUserDefaults setObject:filters forKey:@"HistoryFilters"];
 }
 
 static BOOL GitRunningFor (NSString* commonDir)
@@ -213,6 +328,9 @@ int main (int argc, char const* argv[])
 		TestPagingAndLabels(commonDir);
 		TestReloadSupersedes(commonDir);
 		TestGitStopsWithTheModel(commonDir);
+		TestFilters(commonDir);
+		TestSearch(commonDir);
+		TestSavedFilters();
 		[NSFileManager.defaultManager removeItemAtPath:commonDir.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent error:nil];
 	}
 	if(!failures)
