@@ -1,0 +1,61 @@
+add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm)
+# OakSystem, Preferences and settings: TextMate's support folder and settings,
+# as Compare uses them, so Git is found as TextMate finds it (TM_GIT).
+target_link_libraries(History PRIVATE
+  OakSystem Preferences io ns scm settings text
+  ${TEXTMATE_DEBUG_LIBS} "-framework Cocoa")
+set_target_properties(History PROPERTIES
+  OUTPUT_NAME "History"
+  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
+  BUILD_RPATH "@executable_path/../../../../Frameworks;${CMAKE_BINARY_DIR}/lib"
+  INSTALL_RPATH "@executable_path/../../../../Frameworks")
+# Ad-hoc signatures have no Team ID, so the hardened runtime would refuse the
+# build's dylibs. Same rule as Compare and ThemeEditor.
+if(CS_IDENTITY STREQUAL "-")
+  set(HISTORY_DISABLE_LIBRARY_VALIDATION true)
+else()
+  set(HISTORY_DISABLE_LIBRARY_VALIDATION false)
+endif()
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set(CS_GET_TASK_ALLOW true)
+else()
+  set(CS_GET_TASK_ALLOW false)
+endif()
+configure_file(Entitlements.plist ${CMAKE_CURRENT_BINARY_DIR}/Entitlements.plist)
+set_property(TARGET History APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/Entitlements.plist")
+textmate_codesign(History "${CS_IDENTITY}"
+  ENTITLEMENTS "${CMAKE_CURRENT_BINARY_DIR}/Entitlements.plist")
+
+add_executable(tm-history src/launcher.mm)
+target_link_libraries(tm-history PRIVATE "-framework AppKit")
+
+if(BUILD_TESTING)
+  set(_url_runner "${CMAKE_CURRENT_BINARY_DIR}/url_test_runner.mm")
+  add_custom_command(OUTPUT "${_url_runner}"
+    COMMAND "${CMAKE_SOURCE_DIR}/bin/gen_test" "${CMAKE_CURRENT_SOURCE_DIR}/tests/t_history_url.mm" > "${_url_runner}"
+    DEPENDS tests/t_history_url.mm src/history_url.h "${CMAKE_SOURCE_DIR}/bin/gen_test")
+  add_executable(history_url_tests "${_url_runner}")
+  target_link_libraries(history_url_tests PRIVATE ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
+  add_test(NAME history-url COMMAND history_url_tests)
+
+  find_program(HISTORY_TEST_GIT_EXECUTABLE git)
+  if(HISTORY_TEST_GIT_EXECUTABLE)
+    set(_repository_runner "${CMAKE_CURRENT_BINARY_DIR}/repository_test_runner.mm")
+    add_custom_command(OUTPUT "${_repository_runner}"
+      COMMAND "${CMAKE_SOURCE_DIR}/bin/gen_test" "${CMAKE_CURRENT_SOURCE_DIR}/tests/t_git_repository.mm" > "${_repository_runner}"
+      DEPENDS tests/t_git_repository.mm src/git_repository.h "${CMAKE_SOURCE_DIR}/bin/gen_test")
+    add_executable(history_repository_tests "${_repository_runner}" src/git_repository.mm)
+    target_compile_definitions(history_repository_tests PRIVATE HISTORY_TEST_GIT="${HISTORY_TEST_GIT_EXECUTABLE}")
+    target_link_libraries(history_repository_tests PRIVATE io ns text ${TEXTMATE_DEBUG_LIBS} "-framework Foundation")
+    add_test(NAME history-repository COMMAND history_repository_tests)
+  endif()
+
+  # Runs the signed app binary (hardened runtime, real entitlements).
+  add_test(NAME history-launch COMMAND $<TARGET_FILE:History> --check-launch)
+  set_tests_properties(history-launch PROPERTIES PASS_REGULAR_EXPRESSION "^History launched")
+
+  add_test(NAME tm-history-help COMMAND tm-history --help)
+  set_tests_properties(tm-history-help PROPERTIES PASS_REGULAR_EXPRESSION "^Usage: tm-history")
+  add_test(NAME tm-history-rejects-missing-folder COMMAND tm-history /nonexistent-tm-history-folder)
+  set_tests_properties(tm-history-rejects-missing-folder PROPERTIES PASS_REGULAR_EXPRESSION "is not a folder")
+endif()
