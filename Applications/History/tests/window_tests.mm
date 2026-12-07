@@ -346,6 +346,42 @@ static void CheckFileChanges ()
 	CHECK(diffView.findMatchCount == 1 && diffView.currentFindMatch == 0 && !diffView.currentFindMatchIsOnLeft);
 	[diffView hideFindBar:nil];
 
+	// The files are a table, a row each, in alternating colours; ↓ steps to the next file and shows it.
+	NSTableView* files = commitView.fileTableView;
+	CHECK(files.numberOfRows == 2 && files.usesAlternatingRowBackgroundColors && !files.enclosingScrollView.hidden);
+	CHECK(files.rowHeight >= 22); // room above and below the text
+	CHECK(files.selectedRow == 0);
+	CHECK(NSMinY(InWindow(files.enclosingScrollView)) < NSMinY(InWindow(commitView)) + NSHeight(InWindow(commitView)) / 2 + 1); // below the message
+	NSRect table = InWindow(files.enclosingScrollView), pane = InWindow(commitView);
+	CHECK(NSMinX(table) - NSMinX(pane) >= 8 && NSMaxX(pane) - NSMaxX(table) >= 8 && NSMinY(table) - NSMinY(pane) >= 6); // inset from the pane's edges
+	NSView* message = Find(commitView, [](NSView* v){ return [v isKindOfClass:NSTextView.class]; }).enclosingScrollView;
+	CHECK(NSMinY(InWindow(message)) - NSMaxY(table) >= 12); // blank space between the message and the table
+	for(NSInteger column = 0; column < files.numberOfColumns; ++column) // each cell's text centred in its row
+	{
+		NSTableCellView* cell = [files viewAtColumn:column row:0 makeIfNecessary:YES];
+		CHECK([cell isKindOfClass:NSTableCellView.class] && cell.textField);
+		[cell layoutSubtreeIfNeeded];
+		CHECK(fabs(NSMidY(cell.textField.frame) - NSMidY(cell.bounds)) < 1);
+	}
+	// One line per row: a path too long for its column is cut short in the middle, never wrapped; counts align right.
+	auto paragraph = ^NSParagraphStyle* (NSInteger column){
+		NSTableCellView* cell = [files viewAtColumn:column row:0 makeIfNecessary:YES];
+		NSAttributedString* text = cell.textField.attributedStringValue;
+		return text.length ? [text attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:nullptr] : nil;
+	};
+	CHECK(paragraph(1).lineBreakMode == NSLineBreakByTruncatingMiddle);
+	CHECK(paragraph(2).alignment == NSTextAlignmentRight && paragraph(3).alignment == NSTextAlignmentRight);
+	NSTableCellView* fileCell = [files viewAtColumn:1 row:0 makeIfNecessary:YES];
+	CHECK(fileCell.textField.maximumNumberOfLines == 1 && fileCell.textField.cell.usesSingleLineMode);
+	[window makeFirstResponder:files];
+	NSString* down = [NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey];
+	[window sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagFunction|NSEventModifierFlagNumericPad timestamp:0 windowNumber:window.windowNumber context:nil characters:down charactersIgnoringModifiers:down isARepeat:NO keyCode:125]];
+	deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while(![DataString([diffView comparedDataOnLeft:NO]) isEqualToString:@"n\n"] && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	CHECK(files.selectedRow == 1 && commitView.selectedFile == 1);
+	CHECK([DataString([diffView comparedDataOnLeft:NO]) isEqualToString:@"n\n"]);
+
 	CHECK(showFile(1)); // new.txt, added
 	CHECK([DataString([diffView comparedDataOnLeft:YES]) isEqualToString:@""]);
 	CHECK([DataString([diffView comparedDataOnLeft:NO]) isEqualToString:@"n\n"]);
