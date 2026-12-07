@@ -1,4 +1,5 @@
 #import "../src/git_repository.h"
+#import <io/exec.h>
 
 // Runs git in `folder`; nil on success, else its output. `output` gets stdout.
 static NSString* Git (NSString* folder, NSArray<NSString*>* arguments, NSString** output = nullptr)
@@ -319,6 +320,40 @@ void test_file_versions ()
 
 	std::string bytes;
 	OAK_ASSERT(!history::read_blob(git, r.commonDir, std::string(40, 'f'), &bytes));
+}
+
+// log.showSignature makes git print verification text before each commit's
+// own output, which History would read as part of the hash and message.
+void test_signature_settings_are_ignored ()
+{
+	NSString* base = TemporaryFolder(@"history-signed-");
+	NSString* key  = [base stringByAppendingPathComponent:@"key"];
+	NSTask* keygen = [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/ssh-keygen"] arguments:@[ @"-q", @"-t", @"ed25519", @"-N", @"", @"-f", key ] error:nil terminationHandler:nil];
+	[keygen waitUntilExit];
+	OAK_ASSERT_EQ(keygen.terminationStatus, 0);
+	NSString* repo = [base stringByAppendingPathComponent:@"repo"];
+	OAK_ASSERT(Git(base, @[ @"init", @"-q", @"-b", @"main", repo ]) == nil);
+	for(NSArray* arguments in @[ @[ @"config", @"gpg.format", @"ssh" ], @[ @"config", @"user.signingkey", [key stringByAppendingString:@".pub"] ], @[ @"commit", @"-q", @"--allow-empty", @"-S", @"-m", @"signed work" ], @[ @"config", @"log.showSignature", @"true" ] ])
+		OAK_ASSERT(Git(repo, arguments) == nil);
+	std::string head = Rev(repo, @"HEAD");
+	NSString* commonDir = [repo stringByAppendingPathComponent:@".git"];
+	NSString* git = @HISTORY_TEST_GIT;
+
+	std::vector<std::string> command = history::log_arguments(commonDir, { "HEAD" }, false);
+	command.insert(command.begin(), HISTORY_TEST_GIT);
+	std::string output = io::exec(history::git_environment(), command);
+	std::vector<history::commit_t> commits;
+	history::log_decoder_t decoder;
+	decoder.feed(output.data(), output.size(), &commits);
+	OAK_ASSERT_EQ(commits.size(), 1);
+	OAK_ASSERT_EQ(commits[0].id, head);
+	OAK_ASSERT_EQ(commits[0].subject, "signed work");
+
+	std::string message;
+	OAK_ASSERT(history::read_message(git, commonDir, head, &message));
+	OAK_ASSERT_EQ(message, "signed work");
+	OAK_ASSERT(history::search_commits(git, commonDir, history::search_field_t::message, "signed", { "HEAD" }, false, 10) == std::vector<std::string>({ head }));
+	[NSFileManager.defaultManager removeItemAtPath:base error:nil];
 }
 
 void test_in_history ()
