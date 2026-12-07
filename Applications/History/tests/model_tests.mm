@@ -188,12 +188,34 @@ static void TestFilters (NSString* commonDir)
 	history::filter_t firstParent = hideSide;
 	firstParent.first_parent = true;
 	CHECK(LoadAll(commonDir, firstParent, &model) == 2501); // side's commit is only a second parent
-	CHECK(model.graphWidth == 1);
+	CHECK(model.graphWidth == 2); // topic beside the base's line (main), joining it at main's tip
 
 	history::filter_t worktrees; // main (the repository's own worktree), the detached one, and the base
 	worktrees.worktrees_only = true;
 	CHECK(LoadAll(commonDir, worktrees, &model) == 2500);
 	CHECK(LabelTexts(model, Git(@[ @"--git-dir", commonDir, @"rev-parse", @"main~5" ]).UTF8String).empty()); // no tags
+
+	// A tag on history no shown branch reaches labels nothing and adds nothing.
+	NSString* repo = commonDir.stringByDeletingLastPathComponent;
+	NSString* tree = Git(@[ @"hash-object", @"-w", @"-t", @"tree", @"/dev/null" ], repo);
+	NSString* orphan = Git(@[ @"commit-tree", @"-m", @"only tagged", [tree stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ], repo);
+	orphan = [orphan stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	CHECK(Git(@[ @"tag", @"orphan", orphan ], repo) != nil);
+	CHECK(LoadAll(commonDir, { }, &model) == 2502);
+	CHECK([model rowForCommit:orphan.UTF8String] == -1);
+	CHECK(Git(@[ @"tag", @"-d", @"orphan" ], repo) != nil);
+
+	// The base (main) keeps the first column, though topic's merge is newer.
+	CHECK([model commitAtRow:0].subject == "merge side");
+	CHECK([model graphRowAtRow:0].column == 1);
+	for(NSUInteger row = 0; row < model.count; ++row)
+	{
+		if([model commitAtRow:row].subject.compare(0, 7, "commit ") == 0 && [model graphRowAtRow:row].column != 0)
+		{
+			CHECK(!"a commit on main left the first column");
+			break;
+		}
+	}
 
 	history::filter_t nothing; // every section and the detached worktree hidden
 	nothing.hidden_kinds = { history::ref_kind_t::branch, history::ref_kind_t::remote, history::ref_kind_t::tag };

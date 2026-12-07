@@ -10,6 +10,12 @@ namespace history {
 		return parents;
 	}
 
+	graph_layout_t::graph_layout_t (std::string const& spine)
+	{
+		if(!spine.empty())
+			_lanes.push_back({ spine, _nextColor++, true });
+	}
+
 	int graph_layout_t::free_lane (std::vector<lane_t> const& lanes) const
 	{
 		for(size_t i = 0; i < lanes.size(); ++i)
@@ -42,6 +48,8 @@ namespace history {
 		{
 			if(_lanes[i].expects.empty())
 				continue;
+			if(_lanes[i].reserved)
+				continue; // the spine has not arrived: nothing to draw
 			if(_lanes[i].expects == commit)
 			{
 				row.upper.push_back({ int(i), column, _lanes[i].color });
@@ -53,6 +61,7 @@ namespace history {
 				row.upper.push_back({ int(i), int(i), _lanes[i].color });
 			}
 		}
+		_lanes[column].reserved = false;
 		row.column = column;
 		row.color  = _lanes[column].color;
 
@@ -66,7 +75,7 @@ namespace history {
 			int target = -1;
 			for(size_t i = 0; i < _lanes.size() && target == -1; ++i)
 			{
-				if(_lanes[i].expects == graphParents[p])
+				if(_lanes[i].expects == graphParents[p] && !_lanes[i].reserved)
 					target = int(i);
 			}
 			if(target == -1)
@@ -84,7 +93,7 @@ namespace history {
 		}
 		for(size_t i = 0; i < _lanes.size(); ++i)
 		{
-			if(_lanes[i].expects.empty())
+			if(_lanes[i].expects.empty() || _lanes[i].reserved)
 				continue;
 			if(int(i) == column)
 				row.lower.insert(row.lower.begin(), { column, column, _lanes[i].color });

@@ -138,7 +138,7 @@ static BOOL IsRefChange (NSString* path, NSString* commonDir)
 	[_stream cancel];
 	_stream   = nil;
 	_labels   = [self labelsForSnapshot:_snapshot];
-	_layout   = { };
+	_layout   = history::graph_layout_t(history::spine(_snapshot, _filter));
 	_commits.clear();
 	_rows.clear();
 	_rowOfCommit.clear();

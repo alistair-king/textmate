@@ -83,6 +83,9 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   only** and **First parent only** change the graph; the search field finds a
   message, an author and a hash prefix with Return and Shift-Return. Close and
   reopen: the choices are kept.
+- [ ] **Tags and base.** Hide `main` with tags shown: tags only `main`
+  reaches go too. Choose another branch as the base: its line runs down the
+  leftmost column, with newer branches to its right.
 - [ ] **Detail.** Select a merge: its parents link to their rows, and its
   files are those against the first parent.
 - [ ] **Live update.** In TextMate's terminal, make a commit, create a branch

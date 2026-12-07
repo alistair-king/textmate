@@ -31,9 +31,11 @@ Everything is read offline from what Git already has: remote branches are as of 
 
 The sidebar lists **Worktrees**, **Branches**, **Remote Branches** and **Tags**. Uncheck an item to hide it, or a section's header to hide the whole section. Remote Branches and Tags start collapsed, and remote branches start hidden, as a repository can have tens of thousands of them: check the section's header to show them.
 
-- Hiding a branch, remote branch or tag removes its label, and the commits only it reaches. Commits that a shown ref also reaches stay.
+- Hiding a branch or remote branch removes its label, and the commits only it reaches. Commits that a shown branch or worktree also reaches stay.
+- Tags only label: a tag shows on a commit that a shown branch, remote branch or worktree reaches, and never brings in history of its own. So hiding `main` also hides the tags only `main` reaches. Hiding a tag removes just its label.
 - A tag on something other than a commit (a tree, say) is listed as "not a commit" and can't be shown.
 - Each local branch shows how far it is ahead of (↑) and behind (↓) the **base branch**, or `=` when level. The base is marked "base". It is the remote's default branch (`origin/HEAD`), else the first of `main`, `master` and `develop`. Right-click a branch or remote branch and choose **Use as Base Branch** to change it.
+- When the base is shown, its line is the graph's spine: the leftmost column, straight down through its first parents. Branches newer than the base sit to its right and join it; above the base's newest commit the column stays empty. A hidden base (such as the default `origin/HEAD` while remote branches are hidden) has no spine.
 - Right-click a worktree for its actions; see [Actions](#actions).
 
 ## Narrowing the graph
@@ -82,8 +84,8 @@ Branches and remote branches are listed without peeling (which reads every ref's
 | `src/git_parse.{h,cc}` | Parsers for git's output (worktrees, refs, the log, changed files); no git, no AppKit |
 | `src/git_repository.{h,mm}` | Runs git: the repository, snapshot (worktrees, refs, base), ahead/behind, commit detail, search, `in_history` |
 | `src/HistoryLogStream.{h,mm}` | Streams `git log` a page at a time, with back-pressure, a stall watchdog and clean cancellation |
-| `src/history_graph.{h,cc}` | Lane layout in the style of Git's `graph.c`: each row records its own line segments |
-| `src/history_filter.{h,cc}` | Turns the sidebar and bar choices into `git log` revisions (hidden refs via `--exclude`), and which labels show |
+| `src/history_graph.{h,cc}` | Lane layout in the style of Git's `graph.c`: each row records its own line segments; the base keeps the first column |
+| `src/history_filter.{h,cc}` | Turns the sidebar and bar choices into `git log` revisions (hidden refs via `--exclude`; never tags), which labels show, and the spine |
 | `src/HistoryModel.{h,mm}` | The rows, labels, paging, search, detail reading, saved choices (`HistoryFilters` in History's defaults) and the Git folder watch (`compare::folder_watch_t`) |
 | `src/HistoryWindowController.mm` | Window, bar, table, kept selection and scroll position, context menu |
 | `src/HistoryGraphView.mm` | A row's lanes and dot, and its labels and subject |

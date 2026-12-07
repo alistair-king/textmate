@@ -24,6 +24,8 @@ GitKraken's) and shows each commit's message and changed files.
 | Opening | A TextMate menu item for the front project's repository; `tm-history [path]` from the shell; opening the app by itself asks for a repository. Same pattern as Compare. |
 | Live update | Watch the repository's Git folder and redraw, keeping the selection and scroll position |
 | Narrowing | Sidebar with checkboxes to hide branches; search commits (message, author, hash); "worktree branches only"; "first-parent only" |
+| Tags (2026-12-07) | Tags only label commits a shown branch, remote branch or worktree reaches; they are not `git log` revisions, so hiding a branch hides the tags only it reaches |
+| Base (2026-12-07) | A shown base is the graph's spine: its first-parent line keeps the leftmost column, reserved and empty until its newest commit |
 
 ## Architecture
 

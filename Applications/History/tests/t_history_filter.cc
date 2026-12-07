@@ -30,7 +30,7 @@ static history::snapshot_t Snapshot ()
 void test_everything_is_shown_by_default ()
 {
 	auto snapshot = Snapshot();
-	OAK_ASSERT(history::revisions(snapshot, { }) == strings({ "c3", "--branches", "--remotes", "--tags" }));
+	OAK_ASSERT(history::revisions(snapshot, { }) == strings({ "c3", "--branches", "--remotes" })); // tags only label
 	for(auto const& ref : snapshot.refs)
 		OAK_ASSERT_EQ(history::shows_ref(snapshot, { }, ref), !ref.commit.empty());
 	OAK_ASSERT(history::shows_detached({ }, snapshot.worktrees[2]));
@@ -42,7 +42,8 @@ void test_hidden_refs_are_excluded_by_their_short_names ()
 	auto snapshot = Snapshot();
 	filter_t filter;
 	filter.hidden = { "refs/heads/old", "refs/remotes/origin/main", "refs/tags/v1", "/r-detached" };
-	OAK_ASSERT(history::revisions(snapshot, filter) == strings({ "--exclude=old", "--branches", "--exclude=origin/main", "--remotes", "--exclude=v1", "--tags" }));
+	OAK_ASSERT(history::revisions(snapshot, filter) == strings({ "--exclude=old", "--branches", "--exclude=origin/main", "--remotes" }));
+	OAK_ASSERT(!history::shows_ref(snapshot, filter, snapshot.refs[4])); // v1's label
 	OAK_ASSERT(!history::shows_ref(snapshot, filter, snapshot.refs[2]));
 	OAK_ASSERT(history::shows_ref(snapshot, filter, snapshot.refs[0]));
 	OAK_ASSERT(!history::shows_detached(filter, snapshot.worktrees[2]));
@@ -92,4 +93,30 @@ void test_the_chosen_base ()
 	OAK_ASSERT_EQ(history::effective_base(snapshot, filter), "refs/remotes/origin/main");
 	filter.base = "refs/tags/tree-tag"; // not a commit
 	OAK_ASSERT_EQ(history::effective_base(snapshot, filter), "refs/remotes/origin/main");
+}
+
+void test_tags_never_add_history ()
+{
+	auto snapshot = Snapshot();
+	filter_t filter;
+	filter.hidden_kinds = { ref_kind_t::branch, ref_kind_t::remote };
+	filter.hidden = { "/r-detached" };
+	OAK_ASSERT(history::revisions(snapshot, filter).empty()); // shown tags alone draw nothing
+	OAK_ASSERT(history::shows_ref(snapshot, filter, snapshot.refs[4]));
+}
+
+void test_the_spine_is_the_shown_base ()
+{
+	auto snapshot = Snapshot();
+	filter_t filter;
+	OAK_ASSERT_EQ(history::spine(snapshot, filter), "c1"); // origin/main
+	filter.base = "refs/heads/feature";
+	OAK_ASSERT_EQ(history::spine(snapshot, filter), "c2");
+	filter.hidden = { "refs/heads/feature" }; // a hidden base has no line to keep
+	OAK_ASSERT_EQ(history::spine(snapshot, filter), "");
+	filter.worktrees_only = true; // where the base is always shown
+	OAK_ASSERT_EQ(history::spine(snapshot, filter), "c2");
+	filter = { };
+	filter.hidden_kinds = { ref_kind_t::remote };
+	OAK_ASSERT_EQ(history::spine(snapshot, filter), "");
 }

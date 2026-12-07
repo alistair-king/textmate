@@ -4,11 +4,11 @@
 namespace history {
 
 	namespace {
+		// Tags are not walked: they label the history their branches reach.
 		struct section_t { ref_kind_t kind; char const* flag; std::string prefix; };
 		section_t const sections[] = {
 			{ ref_kind_t::branch, "--branches", "refs/heads/"   },
 			{ ref_kind_t::remote, "--remotes",  "refs/remotes/" },
-			{ ref_kind_t::tag,    "--tags",     "refs/tags/"    },
 		};
 
 		ref_t const* find_ref (snapshot_t const& snapshot, std::string const& name)
@@ -28,6 +28,12 @@ namespace history {
 	std::string effective_base (snapshot_t const& snapshot, filter_t const& filter)
 	{
 		return !filter.base.empty() && find_ref(snapshot, filter.base) ? filter.base : snapshot.base;
+	}
+
+	std::string spine (snapshot_t const& snapshot, filter_t const& filter)
+	{
+		ref_t const* base = find_ref(snapshot, effective_base(snapshot, filter));
+		return base && shows_ref(snapshot, filter, *base) ? base->commit : std::string();
 	}
 
 	bool shows_detached (filter_t const& filter, worktree_t const& worktree)
@@ -75,7 +81,7 @@ namespace history {
 		{
 			if(filter.hidden_kinds.count(section.kind))
 				continue;
-			// An --exclude applies to the next --branches, --remotes or --tags, and matches whole names below its prefix.
+			// An --exclude applies to the next --branches or --remotes, and matches whole names below its prefix.
 			for(auto const& ref : snapshot.refs)
 			{
 				if(ref.kind == section.kind && filter.hidden.count(ref.name) && ref.name.compare(0, section.prefix.size(), section.prefix) == 0)

@@ -15,6 +15,12 @@
 // branch tip). Its first parent continues its column; another parent joins a
 // column already expecting it, or takes a free one. Columns keep their place;
 // a freed column is reused, and free columns at the right end are dropped.
+//
+// A spine (the base branch's commit) has the first column from the start:
+// reserved and drawn empty until that commit arrives, then its first-parent
+// line, which keeps the column because a commit takes the leftmost one
+// expecting it. A merge's edge to the spine's commit takes a lane of its own,
+// so nothing is drawn in the reserved column.
 
 namespace history {
 
@@ -43,10 +49,11 @@ namespace history {
 
 	struct graph_layout_t
 	{
+		explicit graph_layout_t (std::string const& spine = "");
 		graph_row_t add (std::string const& commit, std::vector<std::string> const& graphParents);
 
 	private:
-		struct lane_t { std::string expects; int color = 0; }; // free when `expects` is empty
+		struct lane_t { std::string expects; int color = 0; bool reserved = false; }; // free when `expects` is empty; reserved for the spine, undrawn
 		int free_lane (std::vector<lane_t> const& lanes) const;
 		std::vector<lane_t> _lanes;
 		int _nextColor = 0;

@@ -6,9 +6,9 @@
 
 struct node_t { std::string id; std::vector<std::string> parents; };
 
-static std::vector<history::graph_row_t> Layout (std::vector<node_t> const& nodes)
+static std::vector<history::graph_row_t> Layout (std::vector<node_t> const& nodes, std::string const& spine = "")
 {
-	history::graph_layout_t layout;
+	history::graph_layout_t layout(spine);
 	std::vector<history::graph_row_t> rows;
 	for(auto const& node : nodes)
 		rows.push_back(layout.add(node.id, node.parents));
@@ -233,6 +233,35 @@ void test_random_graphs ()
 	}
 }
 
+void test_the_spine_keeps_the_first_column ()
+{
+	// t (newer) merges s into b's line, f branches off b and is newer too; the spine is b.
+	std::vector<node_t> nodes = { { "t", { "b", "s" } }, { "f", { "b" } }, { "s", { "a" } }, { "b", { "a" } }, { "a", { } } };
+	auto rows = Layout(nodes, "b");
+	OAK_ASSERT_EQ(Validate(nodes, rows), "");
+	OAK_ASSERT(Columns(rows) == std::vector<int>({ 1, 3, 2, 0, 0 }));
+	for(size_t r = 0; r < 3; ++r) // nothing is drawn in the first column above b
+	{
+		for(auto const& segments : { rows[r].upper, rows[r].lower })
+			OAK_ASSERT(std::none_of(segments.begin(), segments.end(), [](auto const& s){ return s.from == 0 || s.to == 0; }));
+	}
+	OAK_ASSERT(std::count_if(rows[3].upper.begin(), rows[3].upper.end(), [](auto const& s){ return s.to == 0; }) == 2); // t's and f's lanes join b
+	OAK_ASSERT_EQ(rows[3].color, 0); // the first colour is the spine's
+
+	// A spine that never arrives leaves the first column empty.
+	rows = Layout({ { "c", { "b" } }, { "b", { } } }, "x");
+	OAK_ASSERT(Columns(rows) == std::vector<int>({ 1, 1 }));
+}
+
+void test_a_second_parent_on_the_spine ()
+{
+	// m's second parent is the spine's tip: its edge goes to a lane of its own, which joins the spine at b.
+	std::vector<node_t> nodes = { { "m", { "r", "b" } }, { "b", { "r" } }, { "r", { } } };
+	auto rows = Layout(nodes, "b");
+	OAK_ASSERT_EQ(Validate(nodes, rows), "");
+	OAK_ASSERT(Columns(rows) == std::vector<int>({ 1, 0, 0 }));
+}
+
 void test_this_repository ()
 {
 	// TextMate's own history: thousands of commits, many merges.
@@ -254,6 +283,31 @@ void test_this_repository ()
 
 	auto rows = Layout(nodes);
 	OAK_ASSERT_EQ(Validate(nodes, rows), "");
+
+	// With HEAD as the spine, its first-parent line is the first column all the way down.
+	FILE* spineLog = popen("'" HISTORY_TEST_GIT "' -C '" HISTORY_SOURCE_DIR "' rev-list --first-parent HEAD 2>/dev/null", "r");
+	std::set<std::string> spine;
+	while(fgets(line, sizeof(line), spineLog))
+		spine.insert(std::string(line, strcspn(line, "\n")));
+	pclose(spineLog);
+	std::string head;
+	for(auto const& node : nodes) // HEAD is the first spine commit in topological order
+	{
+		if(spine.count(node.id)) { head = node.id; break; }
+	}
+	auto spineRows = Layout(nodes, head);
+	OAK_ASSERT_EQ(Validate(nodes, spineRows), "");
+	size_t onSpine = 0;
+	for(size_t r = 0; r < nodes.size(); ++r)
+	{
+		if(spine.count(nodes[r].id))
+		{
+			OAK_ASSERT_EQ(spineRows[r].column, 0);
+			++onSpine;
+		}
+	}
+	OAK_ASSERT_EQ(onSpine, spine.size());
+
 	int width = 0;
 	for(auto const& row : rows)
 		width = std::max(width, row.width);
