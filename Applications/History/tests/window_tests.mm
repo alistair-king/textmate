@@ -13,6 +13,12 @@
 @interface CompareDiffView (Tests)
 - (NSString*)sideHeaderTextOnLeft:(BOOL)left;
 @end
+
+@interface HistoryWindowController (Find)
+- (IBAction)findInComparison:(id)sender;
+- (IBAction)findNextInComparison:(id)sender;
+- (BOOL)validateMenuItem:(NSMenuItem*)item;
+@end
 #include <cstdio>
 
 static int failures = 0;
@@ -323,15 +329,55 @@ static void CheckFileChanges ()
 	NSString* left = [diffView sideHeaderTextOnLeft:YES];
 	CHECK([left hasPrefix:@"a.txt|parent "] && [left hasSuffix:@"|a.txt"]); // the repository's path, not the temporary copy's
 
+	// Edit → Find: from the graph, the commit search; from the diff, its find bar.
+	NSWindow* window = controller.window;
+	NSMenuItem* findNext = [[NSMenuItem alloc] initWithTitle:@"Find Next" action:@selector(findNextInComparison:) keyEquivalent:@"g"];
+	[window makeFirstResponder:controller.tableView];
+	[controller findInComparison:nil];
+	CHECK(!diffView.findBarVisible);
+	CHECK([window.firstResponder isKindOfClass:NSText.class] && [((NSText*)window.firstResponder).delegate isKindOfClass:NSSearchField.class]);
+	CHECK(![controller validateMenuItem:findNext]); // nothing to find yet
+	[window makeFirstResponder:diffView.leftTextView];
+	[controller findInComparison:nil];
+	CHECK(diffView.findBarVisible);
+	diffView.findString = @"three";
+	CHECK([controller validateMenuItem:findNext]);
+	[controller findNextInComparison:nil];
+	CHECK(diffView.findMatchCount == 1 && diffView.currentFindMatch == 0 && !diffView.currentFindMatchIsOnLeft);
+	[diffView hideFindBar:nil];
+
 	CHECK(showFile(1)); // new.txt, added
 	CHECK([DataString([diffView comparedDataOnLeft:YES]) isEqualToString:@""]);
 	CHECK([DataString([diffView comparedDataOnLeft:NO]) isEqualToString:@"n\n"]);
 
+	// A commit made elsewhere reloads the graph: the commit, its file and the diff stay.
+	CHECK(Git(@[ @"commit", @"-q", @"--allow-empty", @"-m", @"third" ], repo) != nil);
+	deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while(!(model.finished && model.count == 3) && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	RunFor(1);
+	CHECK(model.count == 3 && controller.tableView.selectedRow == 1);
+	CHECK(commitView.selectedFile == 1);
+	CHECK([DataString([diffView comparedDataOnLeft:NO]) isEqualToString:@"n\n"]);
+	CHECK([commitView.string containsString:@"2 changed files"]);
+
 	// Selecting another commit before the file arrives: it never shows.
 	[commitView selectFile:0];
-	[controller.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+	[controller.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO]; // first
 	RunFor(1);
 	CHECK(![diffView comparedDataOnLeft:NO] && commitView.selectedFile == -1); // the message, no contents
+
+	// The selected commit removed elsewhere: once the graph reloads, nothing is selected or shown.
+	[controller.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO]; // third
+	RunFor(0.5);
+	CHECK([commitView.string hasPrefix:@"third"]);
+	CHECK(Git(@[ @"reset", @"-q", @"--hard", @"HEAD~1" ], repo) != nil);
+	deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while(!(model.finished && model.count == 2) && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	RunFor(1);
+	CHECK(controller.tableView.selectedRow == -1);
+	CHECK([commitView.string isEqualToString:@"No commit selected"]);
 
 	[controller.window close];
 	controller = nil;

@@ -90,7 +90,9 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   files are those against the first parent.
 - [ ] **File changes.** Click a changed file: its old and new versions show
   side by side below the graph and detail, highlighted, with the repository path in the
-  headers and no copy arrows. Select another commit: the diff clears.
+  headers and no copy arrows. Select another commit: the diff clears. Click
+  into the diff and press ⌘F: its find bar opens; click the graph and press
+  ⌘F: the commit search field takes the focus.
 - [ ] **Live update.** In TextMate's terminal, make a commit, create a branch
   and run `git worktree add`: each shows within about a second, with the
   selection and the top row kept.

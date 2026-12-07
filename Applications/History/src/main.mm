@@ -3,6 +3,7 @@
 #import "git_repository.h"
 #import "history_url.h"
 #import "../../Compare/src/compare_syntax.h"
+#import "../../Compare/src/compare_menu.h"
 #import <mach-o/dyld.h>
 #import <OakSystem/application.h>
 #import <Preferences/Keys.h>
@@ -152,6 +153,9 @@ static NSString* GitExecutable;
 	edit.submenu = [[NSMenu alloc] initWithTitle:@"Edit"];
 	[edit.submenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
 	[edit.submenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+	[edit.submenu addItem:NSMenuItem.separatorItem];
+	NSMenuItem* find = [edit.submenu addItemWithTitle:@"Find" action:NULL keyEquivalent:@""];
+	find.submenu = compare::find_menu(); // the shown file's find bar, or the commit search (HistoryWindowController)
 	[menu addItem:edit];
 
 	NSMenuItem* window = [NSMenuItem new];

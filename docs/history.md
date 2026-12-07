@@ -58,7 +58,7 @@ Select a commit to see, to the right of the graph (drag the dividers to resize):
 - the parents. Click one to select it, loading history until it arrives. In first-parent mode, a merge's other parents are usually not in the graph: they show as "not in this view — Show", and **Show** turns first-parent off and selects the parent;
 - the changed files, against the first parent for a merge: the status (A, M, D, R…), the path, renames as `old → new`, and `+added −deleted` line counts, or "binary".
 
-Click a changed file to see its changes below, across the window: the parent's version on the left and the commit's on the right, lined up and highlighted in the file's language with your theme, as in [Compare](compare.md). The headers name the file's path in the repository and the two commits. Use the find bar and next/previous change as in Compare; nothing can be copied across or edited. Selecting another commit clears it; a live update keeps it. Binary files, files over 8 MB and submodules show a note instead.
+Click a changed file to see its changes below, across the window: the parent's version on the left and the commit's on the right, lined up and highlighted in the file's language with your theme, as in [Compare](compare.md). The headers name the file's path in the repository and the two commits. Use next/previous change as in Compare; nothing can be copied across or edited. **Edit → Find → Find…** (⌘F) opens the diff's find bar when you are working in the details or the diff, and goes to the commit search field when you are in the graph, the sidebar or the search field; **Find Next** and **Find Previous** (⌘G, ⇧⌘G) search the diff. Selecting another commit clears it; a live update keeps it. Binary files, files over 8 MB and submodules show a note instead.
 
 In a partial clone missing file contents, line counts aren't shown, renames show as a deletion and an addition, and a file's changes can't be shown. Missing trees mean no file list. History says which.
 
@@ -79,7 +79,7 @@ History watches the repository's Git folder. A commit, a new or moved branch, a 
 
 `make` builds `History.app` and the `tm-history` launcher and embeds them in TextMate's `Contents/Helpers` and `Contents/MacOS`. TextMate opens History with a `textmate-history://open?repository=<path>` URL, which `src/history_url.h` builds and parses for the launcher, the app and the **Repository History** menu item (`Applications/TextMate/src/AppController Menus.mm`).
 
-Branches and remote branches are listed without peeling (which reads every ref's object, slow with tens of thousands); only tags are peeled. Every git command runs as `git --git-dir=<common Git folder>` with `GIT_NO_LAZY_FETCH=1` (no downloads in partial clones), `GIT_OPTIONAL_LOCKS=0` (no index refreshes) and `GIT_TERMINAL_PROMPT=0`. Git is found the way TextMate finds it (`TM_GIT`, then the path).
+Branches and remote branches are listed without peeling (which reads every ref's object, slow with tens of thousands); only tags are peeled. Every git command runs as `git --git-dir=<common Git folder> -c log.showSignature=false` (signature checks would print text into what History parses) with `GIT_NO_LAZY_FETCH=1` (no downloads in partial clones), `GIT_OPTIONAL_LOCKS=0` (no index refreshes) and `GIT_TERMINAL_PROMPT=0`. Git is found the way TextMate finds it (`TM_GIT`, then the path).
 
 | File | Contents |
 |---|---|

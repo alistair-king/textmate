@@ -60,11 +60,14 @@ namespace history {
 	}
 
 	// git --git-dir=<commonDir> <arguments>; NULL_STR when it fails.
+	// log.showSignature would put verification text into output read as hashes and messages.
+	static char const* const kNoSignatures = "log.showSignature=false";
+
 	static std::string Git (NSString* git, NSString* commonDir, std::vector<std::string> arguments)
 	{
 		if(!git || !commonDir)
 			return NULL_STR;
-		arguments.insert(arguments.begin(), { to_s(git), "--git-dir=" + to_s(commonDir) });
+		arguments.insert(arguments.begin(), { to_s(git), "--git-dir=" + to_s(commonDir), "-c", kNoSignatures });
 		return io::exec(git_environment(), arguments);
 	}
 
@@ -189,7 +192,7 @@ namespace history {
 
 	std::vector<std::string> log_arguments (NSString* commonDir, std::vector<std::string> const& tips, bool firstParent)
 	{
-		std::vector<std::string> arguments = { "--git-dir=" + to_s(commonDir), "log", "-z", "--topo-order", std::string("--format=") + log_format };
+		std::vector<std::string> arguments = { "--git-dir=" + to_s(commonDir), "-c", kNoSignatures, "log", "-z", "--topo-order", std::string("--format=") + log_format };
 		if(firstParent)
 			arguments.push_back("--first-parent");
 		arguments.insert(arguments.end(), tips.begin(), tips.end());

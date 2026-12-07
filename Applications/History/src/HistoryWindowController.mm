@@ -38,6 +38,7 @@ static NSString* const kNoFileMessage = @"Select a changed file to see its chang
 	CompareDiffView* _diffView;       // the selected file's two versions
 	std::string _diffCommit;          // the commit whose file it shows, or empty
 	NSUInteger _fileRequests;         // the latest file read; older ones are dropped
+	BOOL _showingFile;                // the diff shows a file's contents, not a message
 	NSString* _git;
 	std::string _pendingCommit;       // select once loaded: a clicked parent, or the selection kept through a reload
 	BOOL _restoring;                  // _pendingCommit is the kept selection: no scrolling, no beep
@@ -234,7 +235,8 @@ static NSString* const kNoFileMessage = @"Select a changed file to see its chang
 			_restoring = YES;
 		}
 		_restoreTop = _topCommit;
-		[self showSelectedCommit];
+		if(_pendingCommit.empty()) // else the detail and diff stay until the commit is back, or gone
+			[self showSelectedCommit];
 	}
 	else
 	{
@@ -384,6 +386,7 @@ static NSString* const kNoFileMessage = @"Select a changed file to see its chang
 	{
 		++_fileRequests;
 		_diffCommit.clear();
+		_showingFile = NO;
 		[_diffView showMessage:kNoFileMessage];
 	}
 	if(shown.empty())
@@ -419,6 +422,7 @@ static NSString* const kNoFileMessage = @"Select a changed file to see its chang
 		if(!controller || controller->_fileRequests != request)
 			return; // another file or commit since
 		CompareDiffView* diffView = controller->_diffView;
+		controller->_showingFile = problem == nil;
 		if(problem)
 			return [diffView showMessage:problem];
 		[diffView setBranch:parent onLeft:YES];
@@ -427,6 +431,51 @@ static NSString* const kNoFileMessage = @"Select a changed file to see its chang
 		[diffView setDisplayPath:newName onLeft:NO];
 		[diffView showNode:CompareFilePair(oldPath, newPath)];
 	}];
+}
+
+// MARK: - Find
+
+// Edit → Find works where the user is: in the shown file's changes, unless
+// the focus is in the graph, the sidebar or the search field, where it is
+// the commit search.
+- (BOOL)findsInFile
+{
+	if(!_showingFile)
+		return NO;
+	NSResponder* responder = self.window.firstResponder;
+	if([responder isKindOfClass:NSText.class] && ((NSText*)responder).delegate == (id)_searchField)
+		return NO;
+	NSView* view = [responder isKindOfClass:NSView.class] ? (NSView*)responder : nil;
+	return !view || !([view isDescendantOf:_tableView.enclosingScrollView] || [view isDescendantOf:_sidebar.view]);
+}
+
+- (IBAction)findInComparison:(id)sender
+{
+	if(self.findsInFile)
+		[_diffView showFindBar:sender];
+	else
+		[self.window makeFirstResponder:_searchField];
+}
+
+- (IBAction)findNextInComparison:(id)sender
+{
+	if(!_diffView.findBarVisible)
+		[_diffView showFindBar:sender];
+	[_diffView findNext:sender];
+}
+
+- (IBAction)findPreviousInComparison:(id)sender
+{
+	if(!_diffView.findBarVisible)
+		[_diffView showFindBar:sender];
+	[_diffView findPrevious:sender];
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem*)item
+{
+	if(item.action == @selector(findNextInComparison:) || item.action == @selector(findPreviousInComparison:))
+		return _showingFile && _diffView.findString.length > 0;
+	return YES;
 }
 
 - (void)commitView:(HistoryCommitView*)view selectCommit:(std::string const&)commit
@@ -473,6 +522,7 @@ static NSString* const kNoFileMessage = @"Select a changed file to see its chang
 	else if(restoring)
 	{
 		_selectedCommit.clear();
+		[self showSelectedCommit]; // gone: nothing to show
 	}
 	else
 	{
