@@ -3,11 +3,12 @@
 A experimental fork of tectiv3/textmate, where I'm making large changes to make it work as a simple AI harness and VSC replacement.
 
 Added features:
-- Terminal panel, with multiple tabs.
-- MCP Server allowing agents to interogate the editor.
-- A2A support for inter-agent communication.
-- Wysiwyg theme editor.
-- Worktree, Folder and file comparison tool.
+- Terminal panel, with multiple tabs ([docs](docs/embedded-terminal.md)).
+- MCP Server allowing agents to interogate the editor ([docs](docs/editor-context-mcp.md)).
+- A2A support for inter-agent communication ([docs](docs/terminal-a2a.md)).
+- Wysiwyg theme editor ([docs](docs/theme-editor.md)).
+- Worktree, Folder and file comparison tool ([docs](docs/compare.md)).
 - Repository history: a commit graph of worktrees, branches, remote branches and tags ([docs](docs/history.md)).
-- Reworked projects panel.
+- Project changes: review a repository's changed files and their diffs ([docs](docs/project-changes.md)).
+- Reworked projects panel ([docs](docs/project-popup.md)).
 - Surfaced scoped bundles in the top menu for faster access.
