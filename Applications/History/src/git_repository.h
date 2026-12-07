@@ -47,6 +47,10 @@ namespace history {
 
 	commit_detail_t read_commit_detail (NSString* git, NSString* commonDir, commit_t const& commit);
 
+	// A blob's bytes (file_change_t's objects); false when git fails, such as
+	// for a blob a partial clone lacks (never fetched).
+	bool read_blob (NSString* git, NSString* commonDir, std::string const& object, std::string* bytes);
+
 	// Commits matching `text` (fixed string, ignoring case) in the history of
 	// `tips`, in the graph's order, at most `limit`.
 	enum class search_field_t { message, author };

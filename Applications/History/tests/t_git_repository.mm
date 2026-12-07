@@ -295,6 +295,32 @@ void test_commit_detail_matches_git_show ()
 	}
 }
 
+// Each changed file's two versions, byte for byte, as the fixture wrote them.
+void test_file_versions ()
+{
+	rich_t const& r = Rich();
+	NSString* git = @HISTORY_TEST_GIT;
+	auto Blob = [&](std::string const& object){
+		std::string bytes;
+		OAK_ASSERT(history::read_blob(git, r.commonDir, object, &bytes));
+		return bytes;
+	};
+	auto rename = history::read_commit_detail(git, r.commonDir, Commit(r.rename, { r.root }));
+	OAK_ASSERT_EQ(rename.files.size(), 2);
+	OAK_ASSERT_EQ(Blob(rename.files[0].old_object), std::string("\0\1", 2)); // bin.dat
+	OAK_ASSERT_EQ(Blob(rename.files[0].new_object), std::string("\0\1\2", 3));
+	OAK_ASSERT_EQ(Blob(rename.files[1].old_object), "a\nb\nc\nd\n");     // keep.txt
+	OAK_ASSERT_EQ(Blob(rename.files[1].new_object), "a\nb\nc\nd\ne\n");  // moved.txt
+
+	auto side = history::read_commit_detail(git, r.commonDir, Commit(r.side, { r.root }));
+	OAK_ASSERT_EQ(side.files.size(), 1);
+	OAK_ASSERT_EQ(side.files[0].old_object, ""); // added
+	OAK_ASSERT_EQ(Blob(side.files[0].new_object), "s\n");
+
+	std::string bytes;
+	OAK_ASSERT(!history::read_blob(git, r.commonDir, std::string(40, 'f'), &bytes));
+}
+
 void test_in_history ()
 {
 	rich_t const& r = Rich();
@@ -360,5 +386,8 @@ void test_partial_clone_stays_offline ()
 	OAK_ASSERT_EQ(detail.files.size(), 3);
 	OAK_ASSERT_EQ(detail.files[1].status, 'D');
 	OAK_ASSERT_EQ(detail.files[2].status, 'A');
+	std::string bytes; // a file's contents: not there, and not fetched
+	OAK_ASSERT(!detail.files[2].new_object.empty());
+	OAK_ASSERT(!history::read_blob(@HISTORY_TEST_GIT, [partial stringByAppendingPathComponent:@".git"], detail.files[2].new_object, &bytes));
 	OAK_ASSERT_EQ(MissingObjects(partial), missing); // nothing was fetched
 }

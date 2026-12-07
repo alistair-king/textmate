@@ -21,6 +21,9 @@
 	BOOL _haveSnapshot;
 	NSUInteger _searches;
 	NSUInteger _detailReads;
+	NSUInteger _fileReads;
+	NSString* _filesFolder;      // the versions readFile: writes; nil until the first
+	NSString* _shownFileFolder;  // the latest completed read's, kept while it is shown
 	compare::folder_watch_t _watch;
 	CFAbsoluteTime _started;
 }
@@ -40,6 +43,8 @@
 - (void)dealloc
 {
 	[_stream cancel]; // closing the window stops git
+	if(_filesFolder)
+		[NSFileManager.defaultManager removeItemAtPath:_filesFolder error:nil];
 }
 
 - (NSUInteger)count                                         { return _commits.size(); }
@@ -260,6 +265,51 @@ static BOOL IsRefChange (NSString* path, NSString* commonDir)
 }
 
 // MARK: - Detail
+
+- (void)readFile:(history::file_change_t const&)fileReference completion:(void(^)(NSString* oldPath, NSString* newPath, NSString* problem))completion
+{
+	history::file_change_t file = fileReference; // a block keeps a reference, not the object: copy it
+	NSUInteger read = ++_fileReads;
+	if(!_filesFolder)
+		_filesFolder = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"History-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	NSString* folder = [_filesFolder stringByAppendingPathComponent:[NSString stringWithFormat:@"%lu", read]];
+	NSString* git = _git, *commonDir = _commonDir;
+	__weak HistoryModel* weakSelf = self;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		NSString* paths[2] = {
+			[folder stringByAppendingPathComponent:[@"old" stringByAppendingPathComponent:to_ns(file.old_path.empty() ? file.path : file.old_path).lastPathComponent]],
+			[folder stringByAppendingPathComponent:[@"new" stringByAppendingPathComponent:to_ns(file.path).lastPathComponent]],
+		};
+		std::string const* objects[2] = { &file.old_object, &file.new_object };
+		NSString* problem = nil;
+		if(file.submodule)
+			problem = [NSString stringWithFormat:@"A submodule: its commit changes from %@ to %@.", objects[0]->empty() ? @"none" : to_ns(objects[0]->substr(0, 8)), objects[1]->empty() ? @"none" : to_ns(objects[1]->substr(0, 8))];
+		for(size_t i = 0; i < 2 && !problem; ++i)
+		{
+			if(objects[i]->empty())
+				continue; // added or deleted: that side stays absent
+			std::string bytes;
+			if(!history::read_blob(git, commonDir, *objects[i], &bytes))
+			{
+				problem = @"This file’s contents aren’t available: this partial clone is missing them, and History doesn’t download anything.";
+				break;
+			}
+			[NSFileManager.defaultManager createDirectoryAtPath:paths[i].stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+			if(![[NSData dataWithBytes:bytes.data() length:bytes.size()] writeToFile:paths[i] atomically:NO])
+				problem = @"This file’s contents couldn’t be written to a temporary folder.";
+		}
+		NSString* oldPath = paths[0], *newPath = paths[1];
+		dispatch_async(_queue, ^{
+			HistoryModel* model = weakSelf;
+			if(!model || model->_fileReads != read)
+				return (void)[NSFileManager.defaultManager removeItemAtPath:folder error:nil];
+			if(model->_shownFileFolder)
+				[NSFileManager.defaultManager removeItemAtPath:model->_shownFileFolder error:nil];
+			model->_shownFileFolder = folder;
+			completion(problem ? nil : oldPath, problem ? nil : newPath, problem);
+		});
+	});
+}
 
 - (void)readDetailOf:(history::commit_t const&)commitReference completion:(void(^)(history::commit_detail_t const& detail, std::vector<bool> const& parentsInView))completion
 {

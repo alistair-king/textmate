@@ -4,6 +4,8 @@
 #import "HistorySidebar.h"
 #import "HistoryCommitView.h"
 #import "HistoryActions.h"
+#import "../../Compare/src/CompareDiffView.h"
+#import "../../Compare/src/compare_tree.h"
 #import <ns/ns.h>
 
 static NSUserInterfaceItemIdentifier const kGraphColumn       = @"graph";
@@ -11,6 +13,7 @@ static NSUserInterfaceItemIdentifier const kDescriptionColumn = @"description";
 static NSUserInterfaceItemIdentifier const kAuthorColumn      = @"author";
 static NSUserInterfaceItemIdentifier const kDateColumn        = @"date";
 static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
+static NSString* const kNoFileMessage = @"Select a changed file to see its changes.";
 
 @interface HistoryWindowController () <NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, HistoryModelDelegate, HistorySidebarDelegate, HistoryCommitViewDelegate, NSMenuDelegate>
 @end
@@ -32,6 +35,9 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	int _pendingFind;                 // ±1: find the next or previous match once more rows load
 
 	HistoryCommitView* _commitView;
+	CompareDiffView* _diffView;       // the selected file's two versions
+	std::string _diffCommit;          // the commit whose file it shows, or empty
+	NSUInteger _fileRequests;         // the latest file read; older ones are dropped
 	NSString* _git;
 	std::string _pendingCommit;       // select once loaded: a clicked parent, or the selection kept through a reload
 	BOOL _restoring;                  // _pendingCommit is the kept selection: no scrolling, no beep
@@ -137,14 +143,27 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 
 	_commitView = [HistoryCommitView new];
 	_commitView.delegate = self;
-	NSSplitView* graphSplit = [NSSplitView new];
+	_diffView = [[CompareDiffView alloc] initWithFrame:NSZeroRect];
+	_diffView.readOnly   = YES;
+	_diffView.hostWindow = self.window;
+	[_diffView showMessage:kNoFileMessage];
+	NSSplitView* commitSplit = [NSSplitView new]; // the graph | the commit and its files
+	commitSplit.vertical = YES;
+	commitSplit.dividerStyle = NSSplitViewDividerStyleThin;
+	[commitSplit addArrangedSubview:scrollView];
+	[commitSplit addArrangedSubview:_commitView];
+	[commitSplit setHoldingPriority:NSLayoutPriorityDefaultLow + 10 forSubviewAtIndex:1]; // the graph takes resizing
+	[scrollView.widthAnchor constraintGreaterThanOrEqualToConstant:250].active = YES;
+	[_commitView.widthAnchor constraintGreaterThanOrEqualToConstant:200].active = YES;
+
+	NSSplitView* graphSplit = [NSSplitView new]; // the above | the selected file's changes, the full width
 	graphSplit.vertical = NO;
 	graphSplit.dividerStyle = NSSplitViewDividerStyleThin;
-	[graphSplit addArrangedSubview:scrollView];
-	[graphSplit addArrangedSubview:_commitView];
+	[graphSplit addArrangedSubview:commitSplit];
+	[graphSplit addArrangedSubview:_diffView];
 	[graphSplit setHoldingPriority:NSLayoutPriorityDefaultLow + 10 forSubviewAtIndex:1]; // the graph takes resizing
-	[scrollView.heightAnchor constraintGreaterThanOrEqualToConstant:120].active = YES;
-	[_commitView.heightAnchor constraintGreaterThanOrEqualToConstant:80].active = YES;
+	[commitSplit.heightAnchor constraintGreaterThanOrEqualToConstant:120].active = YES;
+	[_diffView.heightAnchor constraintGreaterThanOrEqualToConstant:80].active = YES;
 
 	NSView* graphPane = [NSView new];
 	for(NSView* view in @[ bar, graphSplit, _status, _spinner ])
@@ -182,8 +201,10 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 	[splitView setPosition:230 ofDividerAtIndex:0];
 	splitView.autosaveName = @"HistorySplitView";
 	[self.window layoutIfNeeded];
-	[graphSplit setPosition:NSHeight(graphSplit.bounds) - 240 ofDividerAtIndex:0];
-	graphSplit.autosaveName = @"HistoryGraphSplitView";
+	[graphSplit setPosition:round(NSHeight(graphSplit.bounds) * 0.55) ofDividerAtIndex:0];
+	graphSplit.autosaveName = @"HistoryDiffSplitView"; // new names: the earlier layout's sizes don't fit
+	[commitSplit setPosition:NSWidth(commitSplit.bounds) - 340 ofDividerAtIndex:0];
+	commitSplit.autosaveName = @"HistoryCommitSplitView";
 }
 
 - (void)dealloc
@@ -358,7 +379,14 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 - (void)showSelectedCommit
 {
 	NSInteger row = _tableView.selectedRow;
-	if(row < 0 || row >= NSInteger(_model.count))
+	std::string shown = row < 0 || row >= NSInteger(_model.count) ? std::string() : [_model commitAtRow:row].id;
+	if(shown != _diffCommit) // another commit (a reload keeps the same one, and its file)
+	{
+		++_fileRequests;
+		_diffCommit.clear();
+		[_diffView showMessage:kNoFileMessage];
+	}
+	if(shown.empty())
 		return [_commitView showCommit:nullptr detail:nullptr parents:{ }];
 
 	history::commit_t commit = [_model commitAtRow:row];
@@ -370,6 +398,34 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 		if(selected < 0 || selected >= NSInteger(controller->_model.count) || [controller->_model commitAtRow:selected].id != commit.id)
 			return; // deselected, or another commit selected since
 		[controller->_commitView showCommit:&commit detail:&detail parents:[controller parentsOf:commit inView:&parentsInView]];
+	}];
+}
+
+- (void)commitView:(HistoryCommitView*)view selectFile:(history::file_change_t const&)file
+{
+	NSInteger row = _tableView.selectedRow;
+	if(row < 0 || row >= NSInteger(_model.count))
+		return;
+	history::commit_t const& commit = [_model commitAtRow:row];
+	_diffCommit = commit.id;
+	NSUInteger request = ++_fileRequests;
+	NSString* oldName = to_ns(file.old_path.empty() ? file.path : file.old_path), *newName = to_ns(file.path);
+	NSString* parent  = commit.parents.empty() ? nil : [@"parent " stringByAppendingString:to_ns(commit.parents.front().substr(0, 8))];
+	NSString* commitName = to_ns(commit.id.substr(0, 8));
+	[_diffView showLoading:@"Reading the file…"];
+	__weak HistoryWindowController* weakSelf = self;
+	[_model readFile:file completion:^(NSString* oldPath, NSString* newPath, NSString* problem){
+		HistoryWindowController* controller = weakSelf;
+		if(!controller || controller->_fileRequests != request)
+			return; // another file or commit since
+		CompareDiffView* diffView = controller->_diffView;
+		if(problem)
+			return [diffView showMessage:problem];
+		[diffView setBranch:parent onLeft:YES];
+		[diffView setBranch:commitName onLeft:NO];
+		[diffView setDisplayPath:oldName onLeft:YES];
+		[diffView setDisplayPath:newName onLeft:NO];
+		[diffView showNode:CompareFilePair(oldPath, newPath)];
 	}];
 }
 
@@ -553,6 +609,8 @@ static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 // Tests: what the user would see.
 - (HistoryModel*)model           { return _model; }
 - (NSTableView*)tableView        { return _tableView; }
+- (HistoryCommitView*)commitView { return _commitView; }
+- (CompareDiffView*)diffView     { return _diffView; }
 - (std::string)topVisibleCommit  { return _topCommit; }
 
 // MARK: - Table

@@ -122,6 +122,21 @@ void test_changes_with_counts_renames_and_binary ()
 	OAK_ASSERT_EQ(changes[2].status, 'A');
 	OAK_ASSERT_EQ(changes[2].path, "new file.txt");
 	OAK_ASSERT_EQ(changes[2].added, 12);
+	// The blobs compared; none for the side without the file.
+	OAK_ASSERT_EQ(changes[0].old_object, A);
+	OAK_ASSERT_EQ(changes[0].new_object, B);
+	OAK_ASSERT_EQ(changes[1].new_object, C);
+	OAK_ASSERT_EQ(changes[2].old_object, "");
+	OAK_ASSERT_EQ(changes[2].new_object, A);
+	OAK_ASSERT(!changes[0].submodule);
+}
+
+void test_a_submodule_change ()
+{
+	auto changes = history::parse_changes(Z({ ":160000 160000 " + A + " " + B + " M", "vendor/lib" }));
+	OAK_ASSERT_EQ(changes.size(), 1);
+	OAK_ASSERT(changes[0].submodule);
+	OAK_ASSERT_EQ(changes[0].old_object, A);
 }
 
 void test_changes_without_counts ()
@@ -133,6 +148,8 @@ void test_changes_without_counts ()
 	OAK_ASSERT(!counts);
 	OAK_ASSERT_EQ(changes.size(), 1);
 	OAK_ASSERT_EQ(changes[0].status, 'D');
+	OAK_ASSERT_EQ(changes[0].old_object, A);
+	OAK_ASSERT_EQ(changes[0].new_object, "");
 
 	OAK_ASSERT(history::parse_changes("", &counts).empty());
 	OAK_ASSERT(counts); // nothing changed: nothing is missing

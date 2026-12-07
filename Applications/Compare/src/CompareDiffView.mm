@@ -468,6 +468,8 @@ static CGFloat const kStripWidth = 34;
 		}
 		for(BOOL toRight : { YES, NO })
 		{
+			if(self.diffView.readOnly)
+				break;
 			NSImage* image = toRight ? right : left;
 			NSRect cell = [self arrowRectForChange:rows toRight:toRight];
 			NSSize size = image.size;
@@ -479,6 +481,8 @@ static CGFloat const kStripWidth = 34;
 
 - (void)mouseDown:(NSEvent*)event
 {
+	if(self.diffView.readOnly)
+		return;
 	NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
 	auto changes = self.diffView.changeRows;
 	for(size_t i = 0; i < changes.size(); ++i)
@@ -496,6 +500,8 @@ static CGFloat const kStripWidth = 34;
 
 - (void)resetCursorRects
 {
+	if(self.diffView.readOnly)
+		return;
 	for(auto const& rows : self.diffView.changeRows)
 	{
 		for(BOOL toRight : { YES, NO })
@@ -635,6 +641,7 @@ static NSAttributedString* HoverText (NSDictionary* hover, NSFont* codeFont)
 	NSTextField* _sideBranches[2];
 	NSTextField* _sidePaths[2];
 	NSString* _branches[2];
+	NSString* _displayPaths[2];
 	NSScrollView* _scrollViews[2];
 	NSTextView* _textViews[2];
 	CompareLineNumberRuler* _rulers[2];
@@ -1297,6 +1304,21 @@ static CGFloat const kFindBarHeight = 34;
 	return _branches[left ? 0 : 1];
 }
 
+- (void)setDisplayPath:(NSString*)path onLeft:(BOOL)left
+{
+	_displayPaths[left ? 0 : 1] = [path copy];
+	[self updateSideHeaders];
+}
+
+- (void)setReadOnly:(BOOL)flag
+{
+	_readOnly = flag;
+	if(flag)
+		[self closeLanguageServers];
+	[_strip setNeedsDisplay:YES];
+	[self.window invalidateCursorRectsForView:_strip];
+}
+
 // Each side's file name and branch, and its path below; a side without the
 // file shows where it would be, dimmed.
 - (void)updateSideHeaders
@@ -1304,7 +1326,7 @@ static CGFloat const kFindBarHeight = 34;
 	for(size_t i = 0; i < 2; ++i)
 	{
 		BOOL left = i == 0;
-		NSString* path = [_node pathOnLeft:left];
+		NSString* path = _displayPaths[i] ?: [_node pathOnLeft:left];
 		BOOL present = (left ? _node.leftKind : _node.rightKind) != CompareKindNone;
 		_sideNames[i].stringValue    = path.lastPathComponent ?: @"";
 		_sideNames[i].textColor      = present ? NSColor.labelColor : NSColor.tertiaryLabelColor;
@@ -1713,6 +1735,8 @@ static CGFloat const kFindBarHeight = 34;
 // the same file (reloads after changes on disk keep the document).
 - (void)updateLanguageServersWithFileTypes:(NSString* const*)fileTypes
 {
+	if(_readOnly)
+		return;
 	NSString* paths[2] = {
 		_node.leftKind  == CompareKindFile ? _node.leftPath  : nil,
 		_node.rightKind == CompareKindFile ? _node.rightPath : nil,

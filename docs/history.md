@@ -50,7 +50,7 @@ Your choices, including the base branch, are remembered for each repository.
 
 ## The detail pane
 
-Select a commit to see, below the graph (drag the divider to resize):
+Select a commit to see, to the right of the graph (drag the dividers to resize):
 
 - the full message, with the subject in bold;
 - the author with email and date, and the committer when different;
@@ -58,7 +58,9 @@ Select a commit to see, below the graph (drag the divider to resize):
 - the parents. Click one to select it, loading history until it arrives. In first-parent mode, a merge's other parents are usually not in the graph: they show as "not in this view — Show", and **Show** turns first-parent off and selects the parent;
 - the changed files, against the first parent for a merge: the status (A, M, D, R…), the path, renames as `old → new`, and `+added −deleted` line counts, or "binary".
 
-In a partial clone missing file contents, line counts aren't shown and renames show as a deletion and an addition. Missing trees mean no file list. History says which.
+Click a changed file to see its changes below, across the window: the parent's version on the left and the commit's on the right, lined up and highlighted in the file's language with your theme, as in [Compare](compare.md). The headers name the file's path in the repository and the two commits. Use the find bar and next/previous change as in Compare; nothing can be copied across or edited. Selecting another commit clears it; a live update keeps it. Binary files, files over 8 MB and submodules show a note instead.
+
+In a partial clone missing file contents, line counts aren't shown, renames show as a deletion and an addition, and a file's changes can't be shown. Missing trees mean no file list. History says which.
 
 ## Actions
 
@@ -90,7 +92,7 @@ Branches and remote branches are listed without peeling (which reads every ref's
 | `src/HistoryWindowController.mm` | Window, bar, table, kept selection and scroll position, context menu |
 | `src/HistoryGraphView.mm` | A row's lanes and dot, and its labels and subject |
 | `src/HistorySidebar.mm` | The sidebar, its checkboxes and ahead/behind counts |
-| `src/HistoryCommitView.mm` | The detail pane |
+| `src/HistoryCommitView.mm` | The detail pane's message, metadata and clickable file list |
 | `src/HistoryActions.mm` | Copy, Open in TextMate, Reveal in Finder, Compare With |
 
 Tests (see CLAUDE.md for running them):
@@ -111,5 +113,7 @@ Tests (see CLAUDE.md for running them):
 `history-window` needs a GUI session.
 
 The app icon, `resources/History.icns`, is drawn from TextMate's own icon by `resources/make_icon.swift`: the flower with a small vertical commit graph on its right, in the colours of History's lanes. After changing the script, run `swift Applications/History/resources/make_icon.swift` from the repository root and commit the new `History.icns`; the script also writes an uncommitted 1024 px `History-preview.png`.
+
+A file's changes use Compare's `CompareDiffView` with `readOnly` set (no copy arrows, no language servers): History builds Compare's diff, tree, syntax and language sources into itself (`_history_diff_sources` in its CMakeLists) and loads the bundle index at startup as Compare does. `HistoryModel readFile:` reads the two blobs (`git cat-file blob`, from the ids `git diff-tree --raw` lists) into a temporary folder of its own, under the file's name so highlighting finds its type, and removes it when the window closes.
 
 Ad-hoc signed builds (`CS_IDENTITY` `-`) have no Team ID, so the hardened runtime would refuse the build's dylibs: `Entitlements.plist` then sets `com.apple.security.cs.disable-library-validation`, by the same rule as Compare and ThemeEditor.

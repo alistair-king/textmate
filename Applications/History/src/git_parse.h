@@ -99,6 +99,8 @@ namespace history {
 		std::string old_path;  // renames and copies
 		int added = 0, deleted = 0;
 		bool binary = false;   // counts are meaningless
+		std::string old_object, new_object; // the blobs compared; empty for the side without the file (A, D)
+		bool submodule = false; // a gitlink: the objects are commits in another repository
 	};
 
 	// `git diff-tree -r -z --raw [--numstat]`: the raw records, with the numstat

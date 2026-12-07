@@ -21,6 +21,12 @@
 // outside a Git work tree.
 - (void)setBranch:(NSString*)branch onLeft:(BOOL)left;
 - (NSString*)branchOnLeft:(BOOL)left;
+// What a side's header shows below the file name in place of its path (nil:
+// the path), for files read from somewhere other than where they belong.
+- (void)setDisplayPath:(NSString*)path onLeft:(BOOL)left;
+// For contents that aren't the user's files (History's versions of a commit's
+// files): no copy arrows between the sides and no language servers.
+@property (nonatomic, getter = isReadOnly) BOOL readOnly;
 
 @property (nonatomic, readonly, getter = isLoading) BOOL loading;
 @property (nonatomic, readonly) CGFloat rowHeight; // every row's height, on both sides

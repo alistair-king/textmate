@@ -2,6 +2,7 @@
 #import "HistoryWindowController.h"
 #import "git_repository.h"
 #import "history_url.h"
+#import "../../Compare/src/compare_syntax.h"
 #import <mach-o/dyld.h>
 #import <OakSystem/application.h>
 #import <Preferences/Keys.h>
@@ -199,6 +200,9 @@ int main (int argc, char const* argv[])
 			fprintf(stdout, "History launched\n");
 			return 0;
 		}
+
+		// The bundle catalogue (grammars, themes) for highlighting a commit's files, as Compare does.
+		compare::load_bundle_index();
 
 		std::string git = scm::find_executable("git", "TM_GIT");
 		GitExecutable = git == NULL_STR ? nil : to_ns(git);

@@ -25,6 +25,7 @@ GitKraken's) and shows each commit's message and changed files.
 | Live update | Watch the repository's Git folder and redraw, keeping the selection and scroll position |
 | Narrowing | Sidebar with checkboxes to hide branches; search commits (message, author, hash); "worktree branches only"; "first-parent only" |
 | Tags (2026-12-07) | Tags only label commits a shown branch, remote branch or worktree reaches; they are not `git log` revisions, so hiding a branch hides the tags only it reaches |
+| File changes (2026-12-07) | Click a changed file to see its two versions side by side in the detail pane, highlighted: Compare's diff view, read-only, over blobs written to a temporary folder; merges against the first parent |
 | Base (2026-12-07) | A shown base is the graph's spine: its first-parent line keeps the leftmost column, reserved and empty until its newest commit |
 
 ## Architecture

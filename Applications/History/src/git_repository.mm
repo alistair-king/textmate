@@ -101,6 +101,15 @@ namespace history {
 		return true;
 	}
 
+	bool read_blob (NSString* git, NSString* commonDir, std::string const& object, std::string* bytes)
+	{
+		std::string output = Git(git, commonDir, { "cat-file", "blob", object });
+		if(output == NULL_STR)
+			return false;
+		bytes->swap(output);
+		return true;
+	}
+
 	commit_detail_t read_commit_detail (NSString* git, NSString* commonDir, commit_t const& commit)
 	{
 		commit_detail_t detail;

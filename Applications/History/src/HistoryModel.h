@@ -66,6 +66,14 @@ namespace history {
 // an earlier one's completion.
 - (void)readDetailOf:(history::commit_t const&)commit completion:(void(^)(history::commit_detail_t const& detail, std::vector<bool> const& parentsInView))completion;
 
+// Writes both versions of a changed file (from read_commit_detail) to a folder
+// of the model's own, removed with it, under the file's own name so that
+// highlighting finds its type. A side the commit adds or deletes is a path
+// left absent. `problem` instead when they can't be shown: a submodule, or
+// contents this partial clone lacks. A later call supersedes an earlier
+// one's completion.
+- (void)readFile:(history::file_change_t const&)file completion:(void(^)(NSString* oldPath, NSString* newPath, NSString* problem))completion;
+
 @property (nonatomic, readonly) NSUInteger count;     // rows loaded
 @property (nonatomic, readonly) BOOL finished;        // everything is loaded
 @property (nonatomic, readonly) NSString* error;

@@ -3,6 +3,7 @@
 
 static NSString* const kSelectScheme = @"history-commit";
 static NSString* const kShowScheme   = @"history-show";
+static NSString* const kFileScheme   = @"history-file";
 
 @interface HistoryCommitView () <NSTextViewDelegate>
 @end
@@ -10,6 +11,9 @@ static NSString* const kShowScheme   = @"history-show";
 @implementation HistoryCommitView
 {
 	NSTextView* _textView;
+	std::string _commit;                       // shown; empty for none
+	std::vector<history::file_change_t> _files;
+	std::vector<NSRange> _fileRanges;          // each file's line in the text
 }
 
 - (instancetype)initWithFrame:(NSRect)frame
@@ -62,6 +66,11 @@ static NSString* FormatDate (int64_t seconds)
 		[text appendAttributedString:[[NSAttributedString alloc] initWithString:string attributes:attributes]];
 	};
 
+	if(!commit || commit->id != _commit)
+		_selectedFile = -1;
+	_commit = commit ? commit->id : std::string();
+	_files.clear();
+	_fileRanges.clear();
 	if(!commit)
 	{
 		append(@"No commit selected", secondary);
@@ -143,12 +152,16 @@ static NSString* FormatDate (int64_t seconds)
 		NSDictionary* deleted = @{ NSFontAttributeName: mono, NSForegroundColorAttributeName: NSColor.systemRedColor };
 		NSDictionary* code    = @{ NSFontAttributeName: mono, NSForegroundColorAttributeName: NSColor.labelColor };
 		NSDictionary* dim     = @{ NSFontAttributeName: mono, NSForegroundColorAttributeName: NSColor.secondaryLabelColor };
-		for(auto const& file : detail->files)
+		_files = detail->files;
+		for(size_t index = 0; index < _files.size(); ++index)
 		{
+			auto const& file = _files[index];
+			NSUInteger start = text.length;
+			NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"%@:%zu", kFileScheme, index]];
 			append([NSString stringWithFormat:@"%c  ", file.status], file.status == 'A' ? added : file.status == 'D' ? deleted : dim);
 			if(!file.old_path.empty())
 				append([NSString stringWithFormat:@"%@ → ", to_ns(file.old_path)], dim);
-			append(to_ns(file.path), code);
+			[text appendAttributedString:[[NSAttributedString alloc] initWithString:to_ns(file.path) attributes:@{ NSFontAttributeName: mono, NSLinkAttributeName: url }]];
 			if(file.binary)
 			{
 				append(@"  binary", dim);
@@ -159,10 +172,29 @@ static NSString* FormatDate (int64_t seconds)
 				append([NSString stringWithFormat:@" −%d", file.deleted], deleted);
 			}
 			append(@"\n", code);
+			_fileRanges.push_back(NSMakeRange(start, text.length - start));
 		}
 	}
 	[_textView.textStorage setAttributedString:text];
+	[self markSelectedFile];
 	[_textView scrollRangeToVisible:NSMakeRange(0, 0)];
+}
+
+- (void)markSelectedFile
+{
+	NSTextStorage* storage = _textView.textStorage;
+	[storage removeAttribute:NSBackgroundColorAttributeName range:NSMakeRange(0, storage.length)];
+	if(_selectedFile >= 0 && size_t(_selectedFile) < _fileRanges.size())
+		[storage addAttribute:NSBackgroundColorAttributeName value:NSColor.unemphasizedSelectedContentBackgroundColor range:_fileRanges[_selectedFile]];
+}
+
+- (void)selectFile:(NSInteger)index
+{
+	if(index < 0 || size_t(index) >= _files.size())
+		return;
+	_selectedFile = index;
+	[self markSelectedFile];
+	[_delegate commitView:self selectFile:_files[index]];
 }
 
 - (BOOL)textView:(NSTextView*)textView clickedOnLink:(id)link atIndex:(NSUInteger)charIndex
@@ -173,6 +205,8 @@ static NSString* FormatDate (int64_t seconds)
 		[_delegate commitView:self selectCommit:commit];
 	else if([url.scheme isEqualToString:kShowScheme])
 		[_delegate commitView:self showCommit:commit];
+	else if([url.scheme isEqualToString:kFileScheme])
+		[self selectFile:url.resourceSpecifier.integerValue];
 	else
 		return NO;
 	return YES;

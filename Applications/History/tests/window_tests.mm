@@ -8,6 +8,11 @@
 #import "../src/HistoryModel.h"
 #import "../src/HistoryActions.h"
 #import "../../Compare/src/compare_url.h"
+#import "../../Compare/src/CompareDiffView.h"
+
+@interface CompareDiffView (Tests)
+- (NSString*)sideHeaderTextOnLeft:(BOOL)left;
+@end
 #include <cstdio>
 
 static int failures = 0;
@@ -52,18 +57,23 @@ static void CheckLayout (char const* when)
 	NSView* table   = Find(content, [](NSView* v){ return [v isKindOfClass:NSTableView.class] && ![v isKindOfClass:NSOutlineView.class]; }).enclosingScrollView;
 	NSView* sidebar = Find(content, [](NSView* v){ return [v isKindOfClass:NSOutlineView.class]; }).enclosingScrollView;
 	NSView* detail  = Find(content, [](NSView* v){ return [v isKindOfClass:HistoryCommitView.class]; });
-	CHECK(search && table && sidebar && detail);
+	NSView* diff    = controller.diffView;
+	CHECK(search && table && sidebar && detail && diff);
 
-	NSRect s = InWindow(search), t = InWindow(table), b = InWindow(sidebar), d = InWindow(detail);
-	printf("%s: content %s\n  search %s\n  table %s\n  sidebar %s\n  detail %s\n", when, NSStringFromRect(bounds).UTF8String, NSStringFromRect(s).UTF8String, NSStringFromRect(t).UTF8String, NSStringFromRect(b).UTF8String, NSStringFromRect(d).UTF8String);
+	NSRect s = InWindow(search), t = InWindow(table), b = InWindow(sidebar), d = InWindow(detail), f = InWindow(diff);
+	printf("%s: content %s\n  search %s\n  table %s\n  sidebar %s\n  detail %s\n  diff %s\n", when, NSStringFromRect(bounds).UTF8String, NSStringFromRect(s).UTF8String, NSStringFromRect(t).UTF8String, NSStringFromRect(b).UTF8String, NSStringFromRect(d).UTF8String, NSStringFromRect(f).UTF8String);
 
-	for(NSRect rect : { s, t, b, d })
+	for(NSRect rect : { s, t, b, d, f })
 		CHECK(NSContainsRect(NSInsetRect(bounds, -1, -1), rect));
 	CHECK(NSMaxY(bounds) - NSMaxY(s) < 50);            // the bar is at the top (window coordinates: y up)
 	CHECK(NSMaxY(t) <= NSMinY(s));                       // the graph is below it
 	CHECK(NSHeight(t) > NSHeight(bounds) / 3);           // and takes the space
-	CHECK(NSMaxY(d) <= NSMinY(t) + 1);                   // the detail is below the graph
-	CHECK(NSHeight(d) >= 80 && NSHeight(d) < NSHeight(bounds) / 2);
+	CHECK(NSMinX(d) >= NSMaxX(t) - 1);                   // the detail is right of the graph,
+	CHECK(fabs(NSMinY(d) - NSMinY(t)) < 2 && NSMaxY(d) <= NSMinY(s)); // as tall as it
+	CHECK(NSWidth(d) >= 200 && NSWidth(d) < NSWidth(t)); // and narrower
+	CHECK(NSMaxY(f) <= NSMinY(t) + 1);                   // the diff is below both,
+	CHECK(fabs(NSMinX(f) - NSMinX(t)) < 2 && fabs(NSMaxX(f) - NSMaxX(d)) < 2); // across both
+	CHECK(NSHeight(f) >= 80 && NSHeight(f) < NSHeight(bounds) / 2 + 10);
 	CHECK(fabs(NSHeight(b) - NSHeight(bounds)) < 2);     // the sidebar is the window's height
 	CHECK(NSWidth(b) >= 150 && NSWidth(b) < NSWidth(bounds) / 2);
 
@@ -260,6 +270,75 @@ static void CheckStaleResults (NSString* repo)
 	RunFor(0.2);
 }
 
+static NSString* DataString (NSData* data)
+{
+	return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
+}
+
+// Clicking a changed file shows its two versions side by side; another commit clears them.
+static void CheckFileChanges ()
+{
+	char real[PATH_MAX];
+	NSString* folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"history-files-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	[NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+	NSString* repo = [@(realpath(folder.fileSystemRepresentation, real)) stringByAppendingPathComponent:@"repo"];
+	[NSFileManager.defaultManager createDirectoryAtPath:repo withIntermediateDirectories:YES attributes:nil error:nil];
+	CHECK(Git(@[ @"init", @"-q", @"-b", @"main" ], repo) != nil);
+	[@"one\ntwo\n" writeToFile:[repo stringByAppendingPathComponent:@"a.txt"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
+	CHECK(Git(@[ @"add", @"." ], repo) != nil);
+	CHECK(Git(@[ @"commit", @"-qm", @"first" ], repo) != nil);
+	[@"one\nthree\n" writeToFile:[repo stringByAppendingPathComponent:@"a.txt"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
+	[@"n\n" writeToFile:[repo stringByAppendingPathComponent:@"new.txt"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
+	CHECK(Git(@[ @"add", @"." ], repo) != nil);
+	CHECK(Git(@[ @"commit", @"-qm", @"second" ], repo) != nil);
+
+	HistoryWindowController* controller = [[HistoryWindowController alloc] initWithGit:@HISTORY_TEST_GIT commonDir:[repo stringByAppendingPathComponent:@".git"] name:@"repo" worktree:repo];
+	[controller.window setFrame:NSMakeRect(100, 100, 1100, 720) display:YES];
+	[controller showWindow:nil];
+	HistoryModel* model = controller.model;
+	CompareDiffView* diffView = controller.diffView;
+	HistoryCommitView* commitView = controller.commitView;
+	NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+	while(!(model.finished && model.count == 2) && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	CHECK(diffView.readOnly && !diffView.node);
+
+	auto showFile = ^BOOL (NSInteger index){
+		[commitView selectFile:index];
+		NSDate* until = [NSDate dateWithTimeIntervalSinceNow:5];
+		while(!(diffView.node && !diffView.loading && !diffView.showingLoading) && until.timeIntervalSinceNow > 0)
+			RunFor(0.05);
+		return diffView.node != nil;
+	};
+	[controller.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO]; // second
+	deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while(![commitView.string containsString:@"2 changed files"] && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+
+	CHECK(showFile(0)); // a.txt, modified
+	CHECK(commitView.selectedFile == 0);
+	CHECK([DataString([diffView comparedDataOnLeft:YES]) isEqualToString:@"one\ntwo\n"]);
+	CHECK([DataString([diffView comparedDataOnLeft:NO]) isEqualToString:@"one\nthree\n"]);
+	CHECK(diffView.changeCount == 1);
+	NSString* left = [diffView sideHeaderTextOnLeft:YES];
+	CHECK([left hasPrefix:@"a.txt|parent "] && [left hasSuffix:@"|a.txt"]); // the repository's path, not the temporary copy's
+
+	CHECK(showFile(1)); // new.txt, added
+	CHECK([DataString([diffView comparedDataOnLeft:YES]) isEqualToString:@""]);
+	CHECK([DataString([diffView comparedDataOnLeft:NO]) isEqualToString:@"n\n"]);
+
+	// Selecting another commit before the file arrives: it never shows.
+	[commitView selectFile:0];
+	[controller.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+	RunFor(1);
+	CHECK(![diffView comparedDataOnLeft:NO] && commitView.selectedFile == -1); // the message, no contents
+
+	[controller.window close];
+	controller = nil;
+	RunFor(0.2);
+	[NSFileManager.defaultManager removeItemAtPath:folder error:nil];
+}
+
 int main (int argc, char const* argv[])
 {
 	@autoreleasepool {
@@ -272,6 +351,7 @@ int main (int argc, char const* argv[])
 		CheckLiveUpdate(repo);
 		CheckActions(repo);
 		CheckStaleResults(repo);
+		CheckFileChanges();
 		[NSFileManager.defaultManager removeItemAtPath:repo.stringByDeletingLastPathComponent error:nil];
 		[NSUserDefaults.standardUserDefaults removePersistentDomainForName:NSProcessInfo.processInfo.processName];
 	}

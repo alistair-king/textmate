@@ -1,4 +1,9 @@
-add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm src/history_graph.cc src/history_filter.cc src/HistoryModel.mm src/HistoryGraphView.mm src/HistorySidebar.mm src/HistoryCommitView.mm src/HistoryActions.mm)
+# Compare's side-by-side diff view, read-only, shows a commit's changed files.
+set(_history_diff_sources
+  ../Compare/src/CompareDiffView.mm ../Compare/src/compare_tree.mm ../Compare/src/compare_diff.mm
+  ../Compare/src/compare_transfer.mm ../Compare/src/compare_syntax.mm ../Compare/src/CompareLanguage.mm)
+set(_history_diff_libraries bundles file lsp parse plist theme xdiff)
+add_executable(History MACOSX_BUNDLE src/main.mm src/HistoryWindowController.mm src/git_repository.mm src/git_parse.cc src/HistoryLogStream.mm src/history_graph.cc src/history_filter.cc src/HistoryModel.mm src/HistoryGraphView.mm src/HistorySidebar.mm src/HistoryCommitView.mm src/HistoryActions.mm ${_history_diff_sources})
 # The app icon: the TextMate flower with a vertical commit graph (resources/make_icon.swift draws it).
 set(_history_icon "${CMAKE_CURRENT_SOURCE_DIR}/resources/History.icns")
 target_sources(History PRIVATE "${_history_icon}")
@@ -7,7 +12,7 @@ set_property(TARGET History APPEND PROPERTY LINK_DEPENDS "${_history_icon}")
 # OakSystem, Preferences and settings: TextMate's support folder and settings,
 # as Compare uses them, so Git is found as TextMate finds it (TM_GIT).
 target_link_libraries(History PRIVATE
-  OakSystem Preferences io ns scm settings text
+  OakSystem Preferences io ns scm settings text ${_history_diff_libraries}
   ${TEXTMATE_DEBUG_LIBS} "-framework Cocoa")
 set_target_properties(History PROPERTIES
   OUTPUT_NAME "History"
@@ -96,9 +101,9 @@ if(BUILD_TESTING)
     add_test(NAME history-model COMMAND history_model_tests)
 
     # The window's layout, offscreen on this repository.
-    add_executable(history_window_tests tests/window_tests.mm src/HistoryWindowController.mm src/HistoryModel.mm src/HistoryLogStream.mm src/git_repository.mm src/git_parse.cc src/history_graph.cc src/history_filter.cc src/HistoryGraphView.mm src/HistorySidebar.mm src/HistoryCommitView.mm src/HistoryActions.mm)
+    add_executable(history_window_tests tests/window_tests.mm src/HistoryWindowController.mm src/HistoryModel.mm src/HistoryLogStream.mm src/git_repository.mm src/git_parse.cc src/history_graph.cc src/history_filter.cc src/HistoryGraphView.mm src/HistorySidebar.mm src/HistoryCommitView.mm src/HistoryActions.mm ${_history_diff_sources})
     target_compile_definitions(history_window_tests PRIVATE HISTORY_TEST_GIT="${HISTORY_TEST_GIT_EXECUTABLE}" HISTORY_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-    target_link_libraries(history_window_tests PRIVATE io ns text ${TEXTMATE_DEBUG_LIBS} "-framework Cocoa")
+    target_link_libraries(history_window_tests PRIVATE io ns text ${_history_diff_libraries} ${TEXTMATE_DEBUG_LIBS} "-framework Cocoa")
     add_test(NAME history-window COMMAND history_window_tests)
   endif()
 

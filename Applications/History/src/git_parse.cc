@@ -1,6 +1,7 @@
 #include "git_parse.h"
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 
 namespace history {
 
@@ -208,6 +209,19 @@ namespace history {
 				size_t space = field.rfind(' ');
 				file_change_t change;
 				change.status = space != std::string::npos && space + 1 < field.size() ? field[space + 1] : 'M';
+				std::vector<std::string> words; // modes, objects, status
+				for(size_t from = 1, to; from < field.size(); from = to + 1)
+				{
+					to = std::min(field.find(' ', from), field.size());
+					words.push_back(field.substr(from, to - from));
+				}
+				if(words.size() == 5)
+				{
+					auto object = [](std::string const& oid){ return oid.find_first_not_of('0') == std::string::npos ? std::string() : oid; };
+					change.old_object = object(words[2]);
+					change.new_object = object(words[3]);
+					change.submodule  = words[0] == "160000" || words[1] == "160000";
+				}
 				bool twoPaths = change.status == 'R' || change.status == 'C';
 				if(twoPaths && i + 1 < fields.size())
 				{
