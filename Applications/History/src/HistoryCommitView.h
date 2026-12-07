@@ -24,8 +24,8 @@ namespace history {
 
 } /* history */
 
-// A commit's message, author, committer, parents and changed files (against
-// its first parent), read-only and selectable.
+// A commit's message, author, committer and parents, read-only and
+// selectable, above a table of its changed files (against its first parent).
 @interface HistoryCommitView : NSView
 @property (nonatomic, weak) id <HistoryCommitViewDelegate> delegate;
 // No commit: a placeholder. No detail: still loading. The selected file stays
@@ -35,5 +35,6 @@ namespace history {
 // delegate, as clicking it does.
 @property (nonatomic, readonly) NSInteger selectedFile;
 - (void)selectFile:(NSInteger)index;
+@property (nonatomic, readonly) NSTableView* fileTableView; // the changed files, a row each (tests)
 @property (nonatomic, readonly) NSString* string; // what is shown (tests)
 @end

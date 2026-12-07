@@ -56,9 +56,9 @@ Select a commit to see, to the right of the graph (drag the dividers to resize):
 - the author with email and date, and the committer when different;
 - the full hash;
 - the parents. Click one to select it, loading history until it arrives. In first-parent mode, a merge's other parents are usually not in the graph: they show as "not in this view — Show", and **Show** turns first-parent off and selects the parent;
-- the changed files, against the first parent for a merge: the status (A, M, D, R…), the path, renames as `old → new`, and `+added −deleted` line counts, or "binary".
+- the changed files, against the first parent for a merge, in a table below the message (drag the divider between them): the status (A, M, D, R…), the path, renames as `old → new`, and the lines added and deleted, or "binary". Rows alternate in colour; ↑ and ↓ step through the files, showing each one's changes.
 
-Click a changed file to see its changes below, across the window: the parent's version on the left and the commit's on the right, lined up and highlighted in the file's language with your theme, as in [Compare](compare.md). The headers name the file's path in the repository and the two commits. Use next/previous change as in Compare; nothing can be copied across or edited. **Edit → Find → Find…** (⌘F) opens the diff's find bar when you are working in the details or the diff, and goes to the commit search field when you are in the graph, the sidebar or the search field; **Find Next** and **Find Previous** (⌘G, ⇧⌘G) search the diff. Selecting another commit clears it; a live update keeps it. Binary files, files over 8 MB and submodules show a note instead.
+Select a changed file to see its changes below, across the window: the parent's version on the left and the commit's on the right, lined up and highlighted in the file's language with your theme, as in [Compare](compare.md). The headers name the file's path in the repository and the two commits. Use next/previous change as in Compare; nothing can be copied across or edited. **Edit → Find → Find…** (⌘F) opens the diff's find bar when you are working in the details or the diff, and goes to the commit search field when you are in the graph, the sidebar or the search field; **Find Next** and **Find Previous** (⌘G, ⇧⌘G) search the diff. Selecting another commit clears it; a live update keeps it. Binary files, files over 8 MB and submodules show a note instead.
 
 In a partial clone missing file contents, line counts aren't shown, renames show as a deletion and an addition, and a file's changes can't be shown. Missing trees mean no file list. History says which.
 
@@ -92,7 +92,7 @@ Branches and remote branches are listed without peeling (which reads every ref's
 | `src/HistoryWindowController.mm` | Window, bar, table, kept selection and scroll position, context menu |
 | `src/HistoryGraphView.mm` | A row's lanes and dot, and its labels and subject |
 | `src/HistorySidebar.mm` | The sidebar, its checkboxes and ahead/behind counts |
-| `src/HistoryCommitView.mm` | The detail pane's message, metadata and clickable file list |
+| `src/HistoryCommitView.mm` | The detail pane's message and metadata, and the table of changed files |
 | `src/HistoryActions.mm` | Copy, Open in TextMate, Reveal in Finder, Compare With |
 
 Tests (see CLAUDE.md for running them):
