@@ -1,7 +1,7 @@
 # Manual test checklist
 
 The automated tests (`ctest` in `build-debug`) cover the editor's frameworks,
-Compare, textmate-mcp, and A2A routing. Some behaviour can only be seen in the
+Compare, History, textmate-mcp, and A2A routing. Some behaviour can only be seen in the
 running app: windows, menus, drag and drop, Settings, and real agents or
 language servers. Run through these before a release, or after changing the
 area concerned. Each check says what to do and what you should see.
@@ -70,6 +70,33 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
 - [ ] **Nested worktree.** Compare a repository with a worktree inside it
   (e.g. `.worktrees/feature`), edit a file in the worktree in TextMate: the
   comparison refreshes.
+
+## History
+
+- [ ] **Menu item.** In a project in a Git repository, **Window → Repository
+  History**: History opens on that repository; choosing it again brings the
+  same window to the front.
+- [ ] **Graph.** Lines are continuous and curve at branches and merges; merges
+  have hollow dots; branch, worktree, remote and tag labels show before the
+  subject. Scrolling down loads more ("… commits loaded").
+- [ ] **Sidebar and bar.** Unchecking a branch hides it; **Worktree branches
+  only** and **First parent only** change the graph; the search field finds a
+  message, an author and a hash prefix with Return and Shift-Return. Close and
+  reopen: the choices are kept.
+- [ ] **Tags and base.** Hide `main` with tags shown: tags only `main`
+  reaches go too. Choose another branch as the base: its line runs down the
+  leftmost column, with newer branches to its right.
+- [ ] **Detail.** Select a merge: its parents link to their rows, and its
+  files are those against the first parent.
+- [ ] **File changes.** Click a changed file: its old and new versions show
+  side by side below the graph and detail, highlighted, with the repository path in the
+  headers and no copy arrows. Select another commit: the diff clears.
+- [ ] **Live update.** In TextMate's terminal, make a commit, create a branch
+  and run `git worktree add`: each shows within about a second, with the
+  selection and the top row kept.
+- [ ] **Actions.** Right-click a worktree's commit: **Open in TextMate**,
+  **Reveal in Finder** and **Compare With ▸** open the right folder or pair;
+  **Copy Hash** and **Copy Message** copy.
 
 ## Terminal panel
 

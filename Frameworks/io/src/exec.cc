@@ -104,7 +104,11 @@ namespace io
 		while((arg = va_arg(args, char*)) && *arg)
 			command.push_back(arg);
 		va_end(args);
+		return exec(environment, command);
+	}
 
+	std::string exec (std::map<std::string, std::string> const& environment, std::vector<std::string> const& command)
+	{
 		process_t process = spawn(command, environment);
 		if(!process)
 			return NULL_STR;
