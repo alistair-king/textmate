@@ -370,6 +370,7 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ /* -------- */ },
 				{ @"Filter Through Command…",              @selector(orderFrontRunCommandWindow:), @"|" },
 				{ @"Compare To",                           .delegate = WorktreeCompareMenu.sharedInstance, .hidden = YES, .ref = &compareToMenuItem },
+				{ @"Repository History",                   @selector(openRepositoryHistory:)            },
 				{ /* -------- */ },
 				{ @"LSP",
 					.submenu = {
@@ -440,8 +441,6 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ /* -------- */ },
 				{ @"Move Tab to New Window", @selector(moveDocumentToNewWindow:)     },
 				{ @"Merge All Windows",      @selector(mergeAllWindows:)             },
-				{ /* -------- */ },
-				{ @"Repository History",     @selector(openRepositoryHistory:)       },
 				{ /* -------- */ },
 				{ @"Bring All to Front",     @selector(arrangeInFront:)              },
 			}
