@@ -6,7 +6,7 @@
 
 // textmate-history://open?repository=<abs path>
 //
-// Shared by tm-history, History.app and TextMate's Window → Repository History.
+// Shared by tm-history, History.app and TextMate's Text → Repository History.
 // The path is any folder in a repository or worktree; History finds the
 // repository. Values are encoded as Compare's are.
 

@@ -4,7 +4,7 @@ History draws a Git repository's commits as a graph, with its worktrees, branche
 
 ## Opening History
 
-**Window → Repository History** opens the repository of the front window's project, or of its document's folder when there is no project. Without either, History asks for a folder.
+**Text → Repository History** (below **Compare To**, when that is shown) opens the repository of the front window's project, or of its document's folder when there is no project. Without either, History asks for a folder.
 
 From the command line, run `tm-history [<folder>]`; without a folder it uses the current one. Opening History by itself asks for a folder in a Git repository or worktree.
 

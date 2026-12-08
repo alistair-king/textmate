@@ -355,7 +355,7 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
 
 ## Resolved questions (2026-12-06)
 
-1. **Menu item:** *Window → Repository History*.
+1. **Menu item:** *Window → Repository History*; moved to *Text → Repository History*, below Compare To, on 2026-12-08.
 2. **"Worktree branches only"** always includes the base branch (below), so
    every worktree branch has something to join up with.
 3. **Ahead/behind:** (a) each branch's upstream, labelled as such
