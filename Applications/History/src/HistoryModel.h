@@ -48,10 +48,9 @@ namespace history {
 // Reads the next page, if there is one and none is on its way.
 - (void)loadMore;
 
-// What is shown. Setting a different filter starts the history again from the same snapshot.
+// The base branch. Setting a different filter starts the history again from the same snapshot.
 @property (nonatomic) history::filter_t filter;
-// Filters are remembered per repository (common Git folder). A repository
-// without one starts with remote branches hidden.
+// Filters are remembered per repository (common Git folder).
 + (history::filter_t)savedFilterForRepository:(NSString*)commonDir;
 + (void)saveFilter:(history::filter_t const&)filter forRepository:(NSString*)commonDir;
 
@@ -61,10 +60,9 @@ namespace history {
 - (void)search:(NSString*)text completion:(void(^)(std::set<std::string> const& matches))completion;
 - (NSInteger)rowForCommit:(std::string const&)commit; // -1 when not loaded
 
-// Reads a commit's message and changed files, and which of its parents this
-// view can reach (those it can't are never loaded). A later call supersedes
-// an earlier one's completion.
-- (void)readDetailOf:(history::commit_t const&)commit completion:(void(^)(history::commit_detail_t const& detail, std::vector<bool> const& parentsInView))completion;
+// Reads a commit's message and changed files. A later call supersedes an
+// earlier one's completion.
+- (void)readDetailOf:(history::commit_t const&)commit completion:(void(^)(history::commit_detail_t const& detail))completion;
 
 // Writes both versions of a changed file (from read_commit_detail) to a folder
 // of the model's own, removed with it, under the file's own name so that

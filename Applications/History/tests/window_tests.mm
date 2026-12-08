@@ -7,6 +7,8 @@
 #import "../src/HistoryCommitView.h"
 #import "../src/HistoryModel.h"
 #import "../src/HistoryActions.h"
+#import "../src/HistorySidebar.h"
+#import "../src/HistoryGraphView.h"
 #import "../../Compare/src/compare_url.h"
 #import "../../Compare/src/CompareDiffView.h"
 
@@ -60,8 +62,8 @@ static void CheckLayout (char const* when)
 	NSView* content = window.contentView;
 	NSRect bounds = InWindow(content);
 	NSView* search  = Find(content, [](NSView* v){ return [v isKindOfClass:NSSearchField.class]; });
-	NSView* table   = Find(content, [](NSView* v){ return [v isKindOfClass:NSTableView.class] && ![v isKindOfClass:NSOutlineView.class]; }).enclosingScrollView;
-	NSView* sidebar = Find(content, [](NSView* v){ return [v isKindOfClass:NSOutlineView.class]; }).enclosingScrollView;
+	NSView* table   = controller.tableView.enclosingScrollView;
+	NSView* sidebar = controller.sidebar.view;
 	NSView* detail  = Find(content, [](NSView* v){ return [v isKindOfClass:HistoryCommitView.class]; });
 	NSView* diff    = controller.diffView;
 	CHECK(search && table && sidebar && detail && diff);
@@ -174,6 +176,111 @@ static void CheckLiveUpdate (NSString* repo)
 	CHECK(TopVisibleRow(tableView) == 31 && [model commitAtRow:TopVisibleRow(tableView)].id == top);
 	[controller.window close];
 	RunFor(0.2);
+}
+
+static NSArray<NSString*>* SidebarTexts (HistorySidebar* sidebar)
+{
+	NSMutableArray* texts = [NSMutableArray array];
+	for(NSInteger row = 0; row < sidebar.tableView.numberOfRows; ++row)
+		[texts addObject:[sidebar textAtRow:row]];
+	return texts;
+}
+
+static NSMenuItem* MenuItem (NSMenu* menu, NSString* title)
+{
+	for(NSMenuItem* item in menu.itemArray)
+	{
+		if([item.title isEqualToString:title])
+			return item;
+	}
+	return nil;
+}
+
+// The sidebar: worktrees and local branches as pills in their lanes' colours,
+// grey until their tips load; a click selects the tip; the graph's menu chooses
+// a remote base.
+static void CheckSidebar (NSString* repo)
+{
+	NSString* tree = Git(@[ @"rev-parse", @"main^{tree}" ], repo);
+	NSString* remote = Git(@[ @"commit-tree", @"-m", @"remote work", @"-p", @"main~10", tree ], repo);
+	CHECK(Git(@[ @"update-ref", @"refs/remotes/origin/feature", remote ], repo) != nil);
+	CHECK(Git(@[ @"update-ref", @"refs/remotes/origin/main", @"main" ], repo) != nil);
+
+	NSString* commonDir = [repo stringByAppendingPathComponent:@".git"];
+	HistoryWindowController* controller = [[HistoryWindowController alloc] initWithGit:@HISTORY_TEST_GIT commonDir:commonDir name:@"repo" worktree:repo];
+	HistoryModel* model = controller.model;
+	HistorySidebar* sidebar = controller.sidebar;
+	model.pageSize = 50; // other's tip, main~100, isn't in the first page
+	[model reload];
+	[controller.window setFrame:NSMakeRect(100, 100, 1100, 720) display:YES];
+	[controller showWindow:nil];
+	NSArray* expected = @[ @"Worktrees", @"main · repo", @"other", @"Branches", @"main · repo base", @"other ↑0 ↓100" ];
+	NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+	while(![SidebarTexts(sidebar) isEqualToArray:expected] && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	CHECK([SidebarTexts(sidebar) isEqualToArray:expected]); // no remote branches, no tags
+	if(![SidebarTexts(sidebar) isEqualToArray:expected])
+		printf("sidebar: %s\n", SidebarTexts(sidebar).description.UTF8String);
+	CHECK(!Find(sidebar.view, [](NSView* v){ return [v isKindOfClass:NSButton.class]; })); // no checkboxes
+	std::string other = Git(@[ @"rev-parse", @"other" ], repo).UTF8String;
+	CHECK(model.count < 300 && [model rowForCommit:other] == -1);
+
+	NSColor* mainColor = HistoryLaneColor([model graphRowAtRow:0].color);
+	CHECK([[sidebar colorAtRow:1] isEqual:mainColor] && [[sidebar colorAtRow:4] isEqual:mainColor]);
+	CHECK([sidebar colorAtRow:2] == nil && [sidebar colorAtRow:5] == nil); // grey: not loaded
+
+	// A click selects the tip, loading history until it arrives, and the pill takes its lane's colour.
+	[sidebar clickRow:3]; // a heading: nothing
+	CHECK(controller.tableView.selectedRow == -1);
+
+	// VoiceOver: a heading is text, a pill a button named like what it shows, pressed as clicked.
+	NSView* heading = [sidebar.tableView viewAtColumn:0 row:3 makeIfNecessary:YES];
+	CHECK(heading.isAccessibilityElement && [heading.accessibilityRole isEqualToString:NSAccessibilityStaticTextRole] && [heading.accessibilityLabel isEqualToString:@"Branches"]);
+	NSView* pill = [sidebar.tableView viewAtColumn:0 row:5 makeIfNecessary:YES];
+	CHECK(pill.isAccessibilityElement && [pill.accessibilityRole isEqualToString:NSAccessibilityButtonRole]);
+	CHECK([pill.accessibilityLabel isEqualToString:@"other ↑0 ↓100"]);
+	CHECK([heading accessibilityPerformPress] == NO);
+	CHECK([pill accessibilityPerformPress]);
+	deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+	while(controller.tableView.selectedRow < 0 && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	NSInteger selected = controller.tableView.selectedRow;
+	CHECK(selected >= 0 && [model commitAtRow:selected].id == other);
+	CHECK(selected >= 0 && [[sidebar colorAtRow:5] isEqual:HistoryLaneColor([model graphRowAtRow:selected].color)]);
+
+	// The remote branches label commits the local ones reach, and are never walked.
+	while(!model.finished && deadline.timeIntervalSinceNow > 0)
+	{
+		[model loadMore];
+		RunFor(0.05);
+	}
+	CHECK(model.count == 300);
+	CHECK([model rowForCommit:remote.UTF8String] == -1);
+
+	// The graph's menu chooses a remote base; it moves to the top of Branches.
+	NSMenu* menu = [controller menuForRow:0];
+	CHECK(MenuItem(menu, @"Use “main” as Base Branch").state == NSControlStateValueOn);
+	NSMenuItem* useRemote = MenuItem(menu, @"Use “origin/main” as Base Branch");
+	CHECK(useRemote && useRemote.state == NSControlStateValueOff);
+	[NSApp sendAction:useRemote.action to:useRemote.target from:useRemote];
+	expected = @[ @"Worktrees", @"main · repo", @"other", @"Branches", @"origin/main base", @"main · repo =", @"other ↑0 ↓100" ];
+	deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+	while(![SidebarTexts(sidebar) isEqualToArray:expected] && deadline.timeIntervalSinceNow > 0)
+		RunFor(0.05);
+	CHECK([SidebarTexts(sidebar) isEqualToArray:expected]);
+	if(![SidebarTexts(sidebar) isEqualToArray:expected])
+		printf("sidebar: %s\n", SidebarTexts(sidebar).description.UTF8String);
+	CHECK(model.filter.base == "refs/remotes/origin/main");
+	CHECK([[controller menuForRow:0] itemArray].count && MenuItem([controller menuForRow:0], @"Use “origin/main” as Base Branch").state == NSControlStateValueOn);
+
+	NSMenuItem* useMain = MenuItem([controller menuForRow:0], @"Use “main” as Base Branch");
+	[NSApp sendAction:useMain.action to:useMain.target from:useMain];
+	CHECK(model.filter.base == "refs/heads/main");
+	[controller.window close];
+	controller = nil;
+	RunFor(0.2);
+	CHECK(Git(@[ @"update-ref", @"-d", @"refs/remotes/origin/feature" ], repo) != nil);
+	CHECK(Git(@[ @"update-ref", @"-d", @"refs/remotes/origin/main" ], repo) != nil);
 }
 
 // Every menu action, reported to the test handler instead of performed.
@@ -449,6 +556,7 @@ int main (int argc, char const* argv[])
 		CheckLayout("first open");
 		CheckLayout("reopened");
 		NSString* repo = Fixture();
+		CheckSidebar(repo);
 		CheckLiveUpdate(repo);
 		CheckActions(repo);
 		CheckStaleResults(repo);

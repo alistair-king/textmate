@@ -185,20 +185,6 @@ void test_several_roots ()
 	OAK_ASSERT(rows[2].lower.empty());
 }
 
-void test_first_parent_draws_only_the_first ()
-{
-	OAK_ASSERT(history::graph_parents({ "a", "b" }, true) == std::vector<std::string>({ "a" }));
-	OAK_ASSERT(history::graph_parents({ "a", "b" }, false) == std::vector<std::string>({ "a", "b" }));
-	OAK_ASSERT(history::graph_parents({ }, true).empty());
-
-	// git log --first-parent never prints s, so no lane may wait for it.
-	std::vector<node_t> nodes = { { "m", history::graph_parents({ "b", "s" }, true) }, { "b", { "r" } }, { "r", { } } };
-	auto rows = Layout(nodes);
-	OAK_ASSERT_EQ(Validate(nodes, rows), "");
-	for(auto const& row : rows)
-		OAK_ASSERT_EQ(row.width, 1);
-}
-
 void test_a_partially_loaded_history ()
 {
 	// Rows laid out before the rest arrives are final: adding more doesn't change them.
@@ -312,20 +298,4 @@ void test_this_repository ()
 	for(auto const& row : rows)
 		width = std::max(width, row.width);
 	OAK_ASSERT(width < 64); // stays readable
-
-	// First-parent: one lane per tip, none waiting for second parents.
-	for(auto& node : nodes)
-		node.parents = history::graph_parents(node.parents, true);
-	FILE* firstParent = popen("'" HISTORY_TEST_GIT "' -C '" HISTORY_SOURCE_DIR "' log --all --topo-order --first-parent --format=%H 2>/dev/null", "r");
-	std::set<std::string> shown;
-	while(fgets(line, sizeof(line), firstParent))
-		shown.insert(std::string(line, strcspn(line, "\n")));
-	pclose(firstParent);
-	std::vector<node_t> firstParentNodes;
-	for(auto const& node : nodes)
-	{
-		if(shown.count(node.id))
-			firstParentNodes.push_back(node);
-	}
-	OAK_ASSERT_EQ(Validate(firstParentNodes, Layout(firstParentNodes)), "");
 }
