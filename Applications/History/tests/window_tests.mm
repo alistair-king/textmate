@@ -321,6 +321,25 @@ static void CheckFileChanges ()
 	while(![commitView.string containsString:@"2 changed files"] && deadline.timeIntervalSinceNow > 0)
 		RunFor(0.05);
 
+	// Selecting another commit goes straight from one detail to the next, with no subject-only placeholder between.
+	[controller.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO]; // first
+	BOOL placeholder = NO;
+	deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while(![commitView.string containsString:@"1 changed file"] && deadline.timeIntervalSinceNow > 0)
+	{
+		placeholder |= [commitView.string containsString:@"Reading changes"];
+		RunFor(0.005);
+	}
+	CHECK(!placeholder && [commitView.string hasPrefix:@"first"]);
+	[controller.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO]; // second
+	deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+	while(![commitView.string containsString:@"2 changed files"] && deadline.timeIntervalSinceNow > 0)
+	{
+		placeholder |= [commitView.string containsString:@"Reading changes"];
+		RunFor(0.005);
+	}
+	CHECK(!placeholder);
+
 	CHECK(showFile(0)); // a.txt, modified
 	CHECK(commitView.selectedFile == 0);
 	CHECK([DataString([diffView comparedDataOnLeft:YES]) isEqualToString:@"one\ntwo\n"]);

@@ -14,6 +14,7 @@ static NSUserInterfaceItemIdentifier const kAuthorColumn      = @"author";
 static NSUserInterfaceItemIdentifier const kDateColumn        = @"date";
 static NSUserInterfaceItemIdentifier const kCommitColumn      = @"commit";
 static NSString* const kNoFileMessage = @"Select a changed file to see its changes.";
+static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail usually arrives sooner: showing only its subject first makes the pane flash
 
 @interface HistoryWindowController () <NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, HistoryModelDelegate, HistorySidebarDelegate, HistoryCommitViewDelegate, NSMenuDelegate>
 @end
@@ -39,6 +40,7 @@ static NSString* const kNoFileMessage = @"Select a changed file to see its chang
 	std::string _diffCommit;          // the commit whose file it shows, or empty
 	NSUInteger _fileRequests;         // the latest file read; older ones are dropped
 	BOOL _showingFile;                // the diff shows a file's contents, not a message
+	NSUInteger _detailRequests;       // the latest commit shown; older reads and placeholders are dropped
 	NSString* _git;
 	std::string _pendingCommit;       // select once loaded: a clicked parent, or the selection kept through a reload
 	BOOL _restoring;                  // _pendingCommit is the kept selection: no scrolling, no beep
@@ -389,17 +391,24 @@ static NSString* const kNoFileMessage = @"Select a changed file to see its chang
 		_showingFile = NO;
 		[_diffView showMessage:kNoFileMessage];
 	}
+	NSUInteger request = ++_detailRequests;
 	if(shown.empty())
 		return [_commitView showCommit:nullptr detail:nullptr parents:{ }];
 
+	// What was shown stays until the detail arrives; only a slow read shows the subject first.
 	history::commit_t commit = [_model commitAtRow:row];
-	[_commitView showCommit:&commit detail:nullptr parents:[self parentsOf:commit inView:nullptr]];
 	__weak HistoryWindowController* weakSelf = self;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(kDetailPlaceholderDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		HistoryWindowController* controller = weakSelf;
+		if(controller && controller->_detailRequests == request)
+			[controller->_commitView showCommit:&commit detail:nullptr parents:[controller parentsOf:commit inView:nullptr]];
+	});
 	[_model readDetailOf:commit completion:^(history::commit_detail_t const& detail, std::vector<bool> const& parentsInView){
 		HistoryWindowController* controller = weakSelf;
 		NSInteger selected = controller ? controller->_tableView.selectedRow : -1;
 		if(selected < 0 || selected >= NSInteger(controller->_model.count) || [controller->_model commitAtRow:selected].id != commit.id)
 			return; // deselected, or another commit selected since
+		++controller->_detailRequests; // no placeholder now
 		[controller->_commitView showCommit:&commit detail:&detail parents:[controller parentsOf:commit inView:&parentsInView]];
 	}];
 }
