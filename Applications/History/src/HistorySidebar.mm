@@ -1,68 +1,83 @@
 #import "HistorySidebar.h"
+#import "HistoryGraphView.h"
 #import "git_repository.h"
 #import "HistoryActions.h"
 #import <ns/ns.h>
 #include <map>
 
-static NSInteger const kWorktreeSection = -1; // the other sections are ref_kind_t values
-
+// A row: a heading, or a worktree's or branch's pill.
 @interface HistorySidebarItem : NSObject
-@property (nonatomic) NSString* title;
-@property (nonatomic) NSString* key;      // full ref name, or a detached worktree's path; nil for a section
-@property (nonatomic) NSInteger section;
-@property (nonatomic) NSString* detail;
-@property (nonatomic) NSString* toolTip;
+@property (nonatomic) NSString* heading;  // a heading's title; nil for a pill
+@property (nonatomic) history::label_t label;
+@property (nonatomic) std::string commit; // what a click selects; empty for a worktree with no commit yet
+@property (nonatomic) std::string ref;    // the branch's full name; empty for a detached worktree
 @property (nonatomic) NSString* path;     // a worktree's folder
-@property (nonatomic) BOOL commit;        // NO for a tag on a tree or blob
-@property (nonatomic) NSArray<HistorySidebarItem*>* children; // sections only
+@property (nonatomic) BOOL detached;
 @end
 
 @implementation HistorySidebarItem
 @end
 
+// Draws a heading, or a pill with its detail (counts, "base") after it. To
+// accessibility, a heading is text and a pill a button that does what a click does.
 @interface HistorySidebarCell : NSTableCellView
-@property (nonatomic) NSButton* checkbox;
-@property (nonatomic) NSTextField* detail;
+@property (nonatomic) HistorySidebarItem* item;
+@property (nonatomic) NSColor* color;
+@property (nonatomic) NSString* detail;
+@property (nonatomic, copy) NSString* text;  // what it shows, as words
+@property (nonatomic, copy) void (^press)();
 @end
 
 @implementation HistorySidebarCell
-- (instancetype)init
-{
-	if(self = [super initWithFrame:NSZeroRect])
-	{
-		_checkbox = [NSButton checkboxWithTitle:@"" target:nil action:nil];
-		NSTextField* label = [NSTextField labelWithString:@""];
-		label.lineBreakMode = NSLineBreakByTruncatingTail;
-		[label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
-		self.textField = label;
-		_detail = [NSTextField labelWithString:@""];
-		_detail.font = [NSFont monospacedDigitSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular];
-		_detail.textColor = NSColor.secondaryLabelColor;
-		[_detail setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+- (BOOL)isFlipped { return YES; }
 
-		NSStackView* stack = [NSStackView stackViewWithViews:@[ _checkbox, label, _detail ]];
-		stack.spacing = 4;
-		stack.translatesAutoresizingMaskIntoConstraints = NO;
-		[self addSubview:stack];
-		[NSLayoutConstraint activateConstraints:@[
-			[stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:2],
-			[stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-4],
-			[stack.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-		]];
+- (BOOL)isAccessibilityElement       { return YES; }
+- (NSAccessibilityRole)accessibilityRole { return _item.heading ? NSAccessibilityStaticTextRole : NSAccessibilityButtonRole; }
+- (NSString*)accessibilityLabel      { return _text; }
+
+- (BOOL)accessibilityPerformPress
+{
+	if(_item.heading || !_press)
+		return NO;
+	_press();
+	return YES;
+}
+
+static NSDictionary* DetailAttributes ()
+{
+	return @{ NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular], NSForegroundColorAttributeName: NSColor.secondaryLabelColor };
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+	NSRect bounds = self.bounds;
+	if(_item.heading)
+	{
+		NSDictionary* attributes = @{ NSFontAttributeName: [NSFont systemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightSemibold], NSForegroundColorAttributeName: NSColor.secondaryLabelColor };
+		NSSize size = [_item.heading sizeWithAttributes:attributes];
+		[_item.heading drawAtPoint:NSMakePoint(4, NSMaxY(bounds) - size.height - 2) withAttributes:attributes];
+		return;
 	}
-	return self;
+	NSDictionary* attributes = DetailAttributes();
+	CGFloat detailWidth = _detail.length ? ceil([_detail sizeWithAttributes:attributes].width) + 6 : 0;
+	CGFloat x = 4, y = floor((NSHeight(bounds) - kHistoryLabelHeight) / 2);
+	x += HistoryDrawLabel(_item.label, _color, NSMakePoint(x, y), MAX(NSWidth(bounds) - x - detailWidth - 4, 30));
+	if(_detail.length)
+	{
+		NSSize size = [_detail sizeWithAttributes:attributes];
+		[_detail drawAtPoint:NSMakePoint(x + 6, floor((NSHeight(bounds) - size.height) / 2)) withAttributes:attributes];
+	}
 }
 @end
 
-@interface HistorySidebar () <NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate>
+@interface HistorySidebar () <NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate>
 @end
 
 @implementation HistorySidebar
 {
 	NSString* _git;
 	NSString* _commonDir;
-	NSOutlineView* _outlineView;
-	NSArray<HistorySidebarItem*>* _sections;
+	NSArray<HistorySidebarItem*>* _items;
 	history::snapshot_t _snapshot;
 	std::map<std::string, std::pair<int, int>> _counts; // branch → ahead, behind the base
 	NSUInteger _countsGeneration;
@@ -77,21 +92,24 @@ static NSInteger const kWorktreeSection = -1; // the other sections are ref_kind
 		_git        = git;
 		_commonDir  = commonDir;
 		_countQueue = dispatch_queue_create("com.macromates.History.counts", DISPATCH_QUEUE_SERIAL);
+		_items      = @[ ];
 
-		_outlineView = [NSOutlineView new];
-		_outlineView.style = NSTableViewStyleSourceList;
-		_outlineView.headerView = nil;
-		_outlineView.floatsGroupRows = NO;
-		NSTableColumn* column = [[NSTableColumn alloc] initWithIdentifier:@"item"];
-		[_outlineView addTableColumn:column];
-		_outlineView.outlineTableColumn = column;
-		_outlineView.dataSource = self;
-		_outlineView.delegate   = self;
-		_outlineView.menu = [NSMenu new];
-		_outlineView.menu.delegate = self;
+		_tableView = [NSTableView new];
+		_tableView.identifier = @"HistorySidebar";
+		_tableView.style = NSTableViewStyleSourceList;
+		_tableView.headerView = nil;
+		_tableView.rowHeight = 22;
+		_tableView.intercellSpacing = NSMakeSize(0, 2);
+		[_tableView addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"item"]];
+		_tableView.dataSource = self;
+		_tableView.delegate   = self;
+		_tableView.target     = self;
+		_tableView.action     = @selector(clicked:);
+		_tableView.menu = [NSMenu new];
+		_tableView.menu.delegate = self;
 
 		NSScrollView* scrollView = [NSScrollView new];
-		scrollView.documentView = _outlineView;
+		scrollView.documentView = _tableView;
 		scrollView.hasVerticalScroller = YES;
 		scrollView.autohidesScrollers = YES;
 		scrollView.drawsBackground = NO;
@@ -103,69 +121,93 @@ static NSInteger const kWorktreeSection = -1; // the other sections are ref_kind
 - (void)setSnapshot:(history::snapshot_t const&)snapshot
 {
 	_snapshot = snapshot;
-
-	NSMutableArray* worktrees = [NSMutableArray array];
-	for(auto const& worktree : snapshot.worktrees)
-	{
-		if(worktree.bare)
-			continue;
-		HistorySidebarItem* item = [HistorySidebarItem new];
-		item.title   = to_ns(worktree.path).lastPathComponent;
-		item.toolTip = to_ns(worktree.path).stringByAbbreviatingWithTildeInPath;
-		item.path    = to_ns(worktree.path);
-		item.section = kWorktreeSection;
-		item.commit  = !worktree.head.empty();
-		if(!worktree.branch.empty())
-			item.key = to_ns(worktree.branch);
-		else if(worktree.detached)
-			item.key = to_ns(worktree.path);
-		[worktrees addObject:item];
-	}
-
-	NSMutableArray* refs[3] = { [NSMutableArray array], [NSMutableArray array], [NSMutableArray array] };
-	for(auto const& ref : snapshot.refs)
-	{
-		HistorySidebarItem* item = [HistorySidebarItem new];
-		item.title   = to_ns(ref.short_name());
-		item.key     = to_ns(ref.name);
-		item.section = NSInteger(ref.kind);
-		item.commit  = !ref.commit.empty();
-		[refs[int(ref.kind)] addObject:item];
-	}
-
-	auto section = [](NSString* title, NSInteger kind, NSArray* children){
-		HistorySidebarItem* item = [HistorySidebarItem new];
-		item.title    = title;
-		item.section  = kind;
-		item.children = children;
-		return item;
-	};
-	_sections = @[
-		section(@"Worktrees",       kWorktreeSection,                    worktrees),
-		section(@"Branches",        NSInteger(history::ref_kind_t::branch), refs[0]),
-		section(@"Remote Branches", NSInteger(history::ref_kind_t::remote), refs[1]),
-		section(@"Tags",            NSInteger(history::ref_kind_t::tag),    refs[2]),
-	];
-	[_outlineView reloadData];
-	for(HistorySidebarItem* item in _sections)
-	{
-		if(item.section != NSInteger(history::ref_kind_t::tag) && item.section != NSInteger(history::ref_kind_t::remote)) // can be long
-			[_outlineView expandItem:item];
-	}
+	[self rebuild];
 	_countedBase = "";
 	[self updateCounts];
 }
 
+// The rows: worktrees, then the base and the other local branches.
+- (void)rebuild
+{
+	auto heading = [](NSString* title){
+		HistorySidebarItem* item = [HistorySidebarItem new];
+		item.heading = title;
+		return item;
+	};
+
+	std::map<std::string, std::string> checkedOut; // branch → worktree folder
+	NSMutableArray* items = [NSMutableArray array];
+	for(auto const& worktree : _snapshot.worktrees)
+	{
+		if(worktree.bare)
+			continue;
+		if(!items.count)
+			[items addObject:heading(@"Worktrees")];
+		std::string folder = worktree.path.substr(worktree.path.rfind('/') + 1);
+		HistorySidebarItem* item = [HistorySidebarItem new];
+		item.path     = to_ns(worktree.path);
+		item.commit   = worktree.head;
+		item.ref      = worktree.branch;
+		item.detached = worktree.branch.empty();
+		if(worktree.branch.empty())
+		{
+			item.label = { history::label_t::detached, folder };
+		}
+		else
+		{
+			std::string branch = worktree.branch.substr(worktree.branch.compare(0, 11, "refs/heads/") == 0 ? 11 : 0);
+			item.label = { history::label_t::branch, branch, folder };
+			checkedOut[worktree.branch] = folder;
+		}
+		[items addObject:item];
+	}
+
+	std::string base = history::effective_base(_snapshot, _filter);
+	NSMutableArray* branches = [NSMutableArray array];
+	for(auto const& ref : _snapshot.refs)
+	{
+		if(ref.commit.empty() || (ref.kind != history::ref_kind_t::branch && ref.name != base))
+			continue;
+		HistorySidebarItem* item = [HistorySidebarItem new];
+		history::label_t label = { ref.kind == history::ref_kind_t::branch ? history::label_t::branch : history::label_t::remote, ref.short_name() };
+		auto worktree = checkedOut.find(ref.name);
+		if(worktree != checkedOut.end())
+			label.worktree = worktree->second;
+		label.upstream_gone = ref.upstream_gone;
+		item.label  = label;
+		item.commit = ref.commit;
+		item.ref    = ref.name;
+		if(ref.name == base)
+				[branches insertObject:item atIndex:0];
+		else	[branches addObject:item];
+	}
+	if(branches.count)
+	{
+		[items addObject:heading(@"Branches")];
+		[items addObjectsFromArray:branches];
+	}
+
+	_items = items;
+	[_tableView reloadData];
+}
+
 - (void)setFilter:(history::filter_t)filter
 {
+	BOOL newBase = history::effective_base(_snapshot, filter) != history::effective_base(_snapshot, _filter);
 	_filter = filter;
+	if(newBase) // it moves to the top
+		[self rebuild];
 	[self updateCounts];
 	[self redraw];
 }
 
 - (void)redraw
 {
-	[_outlineView reloadDataForRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, _outlineView.numberOfRows)] columnIndexes:[NSIndexSet indexSetWithIndex:0]];
+	for(NSInteger row = 0; row < _tableView.numberOfRows; ++row)
+	{
+		if(HistorySidebarCell* cell = [_tableView viewAtColumn:0 row:row makeIfNecessary:NO])
+			[self configure:cell];
+	}
 }
 
 - (void)changeFilter:(history::filter_t const&)filter
@@ -215,78 +257,53 @@ static NSInteger const kWorktreeSection = -1; // the other sections are ref_kind
 
 - (NSString*)detailForItem:(HistorySidebarItem*)item
 {
-	if(!item.key)
-		return item.section == kWorktreeSection ? nil : [NSString stringWithFormat:@"%lu", (unsigned long)item.children.count];
-	if(!item.commit)
-		return @"not a commit";
-	std::string key = to_s(item.key);
-	if(key == history::effective_base(_snapshot, _filter))
+	if(item.detached)
+		return @"detached";
+	if(item.ref.empty() || item.path) // a worktree's branch: its counts are in Branches
+		return nil;
+	if(item.ref == history::effective_base(_snapshot, _filter))
 		return @"base";
-	auto counts = _counts.find(key);
+	auto counts = _counts.find(item.ref);
 	if(counts == _counts.end())
-		return item.section == kWorktreeSection && key.front() == '/' ? @"detached" : nil;
+		return nil;
 	auto [ahead, behind] = counts->second;
 	return ahead || behind ? [NSString stringWithFormat:@"↑%d ↓%d", ahead, behind] : @"=";
 }
 
-// MARK: - Checkboxes
+// MARK: - Clicks and the context menu
 
-- (BOOL)isShown:(HistorySidebarItem*)item
+- (void)clicked:(id)sender
 {
-	if(!item.key)
-		return !_filter.hidden_kinds.count(history::ref_kind_t(item.section));
-	return item.commit && !_filter.hidden.count(to_s(item.key));
+	[self clickRow:_tableView.clickedRow];
 }
 
-- (BOOL)isEnabled:(HistorySidebarItem*)item
+- (void)clickRow:(NSInteger)row
 {
-	if(!item.commit && item.key)
-		return NO;
-	if(item.section == kWorktreeSection)
-		return ![item.key hasPrefix:@"refs/heads/"] || !_filter.hidden_kinds.count(history::ref_kind_t::branch);
-	if(_filter.worktrees_only) // only the Worktrees section applies
-		return NO;
-	return !item.key || !_filter.hidden_kinds.count(history::ref_kind_t(item.section));
+	if(row >= 0 && row < NSInteger(_items.count))
+		[self selectItem:_items[row]];
 }
 
-- (void)toggle:(NSButton*)sender
+- (void)selectItem:(HistorySidebarItem*)item
 {
-	HistorySidebarItem* item = [_outlineView itemAtRow:[_outlineView rowForView:sender]];
-	if(!item)
-		return;
-	history::filter_t filter = _filter;
-	BOOL show = sender.state == NSControlStateValueOn;
-	if(!item.key)
-	{
-		if(show)
-				filter.hidden_kinds.erase(history::ref_kind_t(item.section));
-		else	filter.hidden_kinds.insert(history::ref_kind_t(item.section));
-	}
-	else
-	{
-		if(show)
-				filter.hidden.erase(to_s(item.key));
-		else	filter.hidden.insert(to_s(item.key));
-	}
-	[self changeFilter:filter];
+	if(!item.commit.empty())
+		[_delegate sidebar:self selectCommit:item.commit];
 }
-
-// MARK: - Base branch
 
 - (void)menuNeedsUpdate:(NSMenu*)menu
 {
 	[menu removeAllItems];
-	HistorySidebarItem* item = [_outlineView itemAtRow:_outlineView.clickedRow];
+	NSInteger row = _tableView.clickedRow;
+	HistorySidebarItem* item = row >= 0 && row < NSInteger(_items.count) ? _items[row] : nil;
 	if(item.path)
 		[HistoryActions addWorktreeItemsTo:menu path:item.path worktrees:_snapshot.worktrees];
-	if(!item.commit || (![item.key hasPrefix:@"refs/heads/"] && ![item.key hasPrefix:@"refs/remotes/"]))
+	if(item.ref.empty() || item.commit.empty())
 		return;
 	if(menu.numberOfItems)
 		[menu addItem:NSMenuItem.separatorItem];
 	NSMenuItem* menuItem = [menu addItemWithTitle:@"Use as Base Branch" action:@selector(useAsBase:) keyEquivalent:@""];
 	menuItem.target = self;
-	menuItem.representedObject = item.key;
-	menuItem.state = to_s(item.key) == history::effective_base(_snapshot, _filter) ? NSControlStateValueOn : NSControlStateValueOff;
+	menuItem.representedObject = to_ns(item.ref);
+	menuItem.state = item.ref == history::effective_base(_snapshot, _filter) ? NSControlStateValueOn : NSControlStateValueOff;
 }
 
 - (void)useAsBase:(NSMenuItem*)sender
@@ -296,48 +313,66 @@ static NSInteger const kWorktreeSection = -1; // the other sections are ref_kind
 	[self changeFilter:filter];
 }
 
-// MARK: - Outline
+// MARK: - Table
 
-- (NSInteger)outlineView:(NSOutlineView*)outlineView numberOfChildrenOfItem:(HistorySidebarItem*)item
+- (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView
 {
-	return item ? item.children.count : _sections.count;
+	return _items.count;
 }
 
-- (id)outlineView:(NSOutlineView*)outlineView child:(NSInteger)index ofItem:(HistorySidebarItem*)item
+- (BOOL)tableView:(NSTableView*)tableView shouldSelectRow:(NSInteger)row
 {
-	return item ? item.children[index] : _sections[index];
+	return NO; // a click selects the commit in the graph
 }
 
-- (BOOL)outlineView:(NSOutlineView*)outlineView isItemExpandable:(HistorySidebarItem*)item
+- (void)configure:(HistorySidebarCell*)cell
 {
-	return item.children.count > 0;
+	HistorySidebarItem* item = cell.item;
+	cell.color   = item.heading || item.commit.empty() ? nil : [_delegate sidebar:self colorOfCommit:item.commit];
+	cell.detail  = item.heading ? nil : [self detailForItem:item];
+	cell.text    = [self textForItem:item];
+	cell.toolTip = item.path.stringByAbbreviatingWithTildeInPath;
+	cell.needsDisplay = YES;
 }
 
-- (BOOL)outlineView:(NSOutlineView*)outlineView shouldSelectItem:(id)item
+- (NSView*)tableView:(NSTableView*)tableView viewForTableColumn:(NSTableColumn*)tableColumn row:(NSInteger)row
 {
-	return NO;
-}
-
-- (NSView*)outlineView:(NSOutlineView*)outlineView viewForTableColumn:(NSTableColumn*)tableColumn item:(HistorySidebarItem*)item
-{
-	HistorySidebarCell* cell = [outlineView makeViewWithIdentifier:@"cell" owner:nil];
+	HistorySidebarCell* cell = [tableView makeViewWithIdentifier:@"cell" owner:nil];
 	if(!cell)
 	{
 		cell = [HistorySidebarCell new];
 		cell.identifier = @"cell";
-		cell.checkbox.target = self;
-		cell.checkbox.action = @selector(toggle:);
 	}
-	BOOL section = item.key == nil;
-	cell.textField.stringValue = item.title;
-	cell.textField.font = section ? [NSFont systemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightSemibold] : [NSFont systemFontOfSize:NSFont.systemFontSize];
-	cell.textField.textColor = section ? NSColor.secondaryLabelColor : NSColor.labelColor;
-	cell.toolTip = item.toolTip;
-	cell.checkbox.hidden  = section && item.section == kWorktreeSection;
-	cell.checkbox.state   = [self isShown:item] ? NSControlStateValueOn : NSControlStateValueOff;
-	cell.checkbox.enabled = [self isEnabled:item];
-	cell.detail.stringValue = [self detailForItem:item] ?: @"";
-	cell.detail.hidden = cell.detail.stringValue.length == 0;
+	HistorySidebarItem* item = _items[row];
+	__weak HistorySidebar* weakSelf = self;
+	cell.item  = item;
+	cell.press = ^{ [weakSelf selectItem:item]; };
+	[self configure:cell];
 	return cell;
+}
+
+// MARK: - Text, for accessibility and tests
+
+- (NSString*)textAtRow:(NSInteger)row
+{
+	return [self textForItem:_items[row]];
+}
+
+// The pill's text, then the detail; a heading's title.
+- (NSString*)textForItem:(HistorySidebarItem*)item
+{
+	if(item.heading)
+		return item.heading;
+	NSString* text = to_ns(item.label.text);
+	if(!item.label.worktree.empty() && item.label.worktree != item.label.text)
+		text = [text stringByAppendingFormat:@" · %@", to_ns(item.label.worktree)];
+	NSString* detail = [self detailForItem:item];
+	return detail ? [text stringByAppendingFormat:@" %@", detail] : text;
+}
+
+- (NSColor*)colorAtRow:(NSInteger)row
+{
+	HistorySidebarItem* item = _items[row];
+	return item.heading || item.commit.empty() ? nil : [_delegate sidebar:self colorOfCommit:item.commit];
 }
 @end

@@ -339,7 +339,7 @@ void test_signature_settings_are_ignored ()
 	NSString* commonDir = [repo stringByAppendingPathComponent:@".git"];
 	NSString* git = @HISTORY_TEST_GIT;
 
-	std::vector<std::string> command = history::log_arguments(commonDir, { "HEAD" }, false);
+	std::vector<std::string> command = history::log_arguments(commonDir, { "HEAD" });
 	command.insert(command.begin(), HISTORY_TEST_GIT);
 	std::string output = io::exec(history::git_environment(), command);
 	std::vector<history::commit_t> commits;
@@ -352,22 +352,8 @@ void test_signature_settings_are_ignored ()
 	std::string message;
 	OAK_ASSERT(history::read_message(git, commonDir, head, &message));
 	OAK_ASSERT_EQ(message, "signed work");
-	OAK_ASSERT(history::search_commits(git, commonDir, history::search_field_t::message, "signed", { "HEAD" }, false, 10) == std::vector<std::string>({ head }));
+	OAK_ASSERT(history::search_commits(git, commonDir, history::search_field_t::message, "signed", { "HEAD" }, 10) == std::vector<std::string>({ head }));
 	[NSFileManager.defaultManager removeItemAtPath:base error:nil];
-}
-
-void test_in_history ()
-{
-	rich_t const& r = Rich();
-	NSString* git = @HISTORY_TEST_GIT;
-	std::vector<std::string> main = { "refs/heads/main" };
-	OAK_ASSERT(history::in_history(git, r.commonDir, r.side, main, false));  // the merge's second parent
-	OAK_ASSERT(!history::in_history(git, r.commonDir, r.side, main, true));  // not on main's first-parent line
-	OAK_ASSERT(history::in_history(git, r.commonDir, r.root, main, true));
-	OAK_ASSERT(history::in_history(git, r.commonDir, r.side, { "--branches" }, true)); // side is a tip itself
-	OAK_ASSERT(!history::in_history(git, r.commonDir, r.side, { "--exclude=side", "--exclude=main", "--exclude=wt", "--branches" }, true));
-	OAK_ASSERT(!history::in_history(git, r.commonDir, r.merge, { "refs/remotes/origin/main" }, false)); // origin/main is the root
-	OAK_ASSERT(!history::in_history(git, r.commonDir, r.root, { }, false));
 }
 
 void test_search ()
@@ -376,16 +362,14 @@ void test_search ()
 	NSString* git = @HISTORY_TEST_GIT;
 	std::vector<std::string> tips = { "refs/heads/main" };
 
-	auto byMessage = history::search_commits(git, r.commonDir, history::search_field_t::message, "RENAME", tips, false, 100);
+	auto byMessage = history::search_commits(git, r.commonDir, history::search_field_t::message, "RENAME", tips, 100);
 	OAK_ASSERT_EQ(byMessage.size(), 1);
 	OAK_ASSERT_EQ(byMessage[0], r.rename);
-	auto byAuthor = history::search_commits(git, r.commonDir, history::search_field_t::author, "sidney", tips, false, 100);
+	auto byAuthor = history::search_commits(git, r.commonDir, history::search_field_t::author, "sidney", tips, 100);
 	OAK_ASSERT_EQ(byAuthor.size(), 1);
 	OAK_ASSERT_EQ(byAuthor[0], r.side);
 	// Fixed strings: "." matches only a literal dot.
-	OAK_ASSERT(history::search_commits(git, r.commonDir, history::search_field_t::message, ".", tips, false, 100).empty());
-	// First parent: the side commit is not on main's own line.
-	OAK_ASSERT(history::search_commits(git, r.commonDir, history::search_field_t::author, "sidney", tips, true, 100).empty());
+	OAK_ASSERT(history::search_commits(git, r.commonDir, history::search_field_t::message, ".", tips, 100).empty());
 
 	OAK_ASSERT_EQ(history::commit_for_prefix(git, r.commonDir, r.merge.substr(0, 10)), r.merge);
 	OAK_ASSERT_EQ(history::commit_for_prefix(git, r.commonDir, "abc"), "");        // too short

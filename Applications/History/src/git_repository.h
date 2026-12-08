@@ -54,17 +54,13 @@ namespace history {
 	// Commits matching `text` (fixed string, ignoring case) in the history of
 	// `tips`, in the graph's order, at most `limit`.
 	enum class search_field_t { message, author };
-	std::vector<std::string> search_commits (NSString* git, NSString* commonDir, search_field_t field, std::string const& text, std::vector<std::string> const& tips, bool firstParent, size_t limit);
-
-	// Whether `git log <revisions>` (following first parents only, with
-	// `firstParent`) reaches `commit`: a parent outside it can't be loaded.
-	bool in_history (NSString* git, NSString* commonDir, std::string const& commit, std::vector<std::string> const& revisions, bool firstParent);
+	std::vector<std::string> search_commits (NSString* git, NSString* commonDir, search_field_t field, std::string const& text, std::vector<std::string> const& tips, size_t limit);
 
 	// The commit a hash prefix (4–40 hex digits) names, or empty.
 	std::string commit_for_prefix (NSString* git, NSString* commonDir, std::string const& prefix);
 
 	// The arguments for `git log` over `tips` (the graph's traversal), without the git executable.
-	std::vector<std::string> log_arguments (NSString* commonDir, std::vector<std::string> const& tips, bool firstParent);
+	std::vector<std::string> log_arguments (NSString* commonDir, std::vector<std::string> const& tips);
 
 } /* history */
 

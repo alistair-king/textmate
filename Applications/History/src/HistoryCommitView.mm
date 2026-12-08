@@ -2,7 +2,6 @@
 #import <ns/ns.h>
 
 static NSString* const kSelectScheme = @"history-commit";
-static NSString* const kShowScheme   = @"history-show";
 static NSUserInterfaceItemIdentifier const kStatusColumn  = @"status";
 static NSUserInterfaceItemIdentifier const kFileColumn    = @"file";
 static NSUserInterfaceItemIdentifier const kAddedColumn   = @"added";
@@ -175,28 +174,10 @@ static NSString* FormatDate (int64_t seconds)
 	{
 		auto const& parent = parents[i];
 		NSMutableAttributedString* value = [NSMutableAttributedString new];
-		NSString* shortID = to_ns(parent.id.substr(0, 8));
-		if(parent.state == history::parent_t::in_view)
-		{
-			NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"%@:%s", kSelectScheme, parent.id.c_str()]];
-			[value appendAttributedString:string(shortID, @{ NSFontAttributeName: mono, NSLinkAttributeName: url })];
-			if(!parent.subject.empty())
-				[value appendAttributedString:string([@"  " stringByAppendingString:to_ns(parent.subject)])];
-		}
-		else
-		{
-			[value appendAttributedString:string(shortID, @{ NSFontAttributeName: mono, NSForegroundColorAttributeName: NSColor.secondaryLabelColor })];
-			if(parent.state == history::parent_t::checking)
-			{
-				[value appendAttributedString:string(@"  …", secondary)];
-			}
-			else
-			{
-				NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"%@:%s", kShowScheme, parent.id.c_str()]];
-				[value appendAttributedString:string(@"  not in this view — ", secondary)];
-				[value appendAttributedString:string(@"Show", @{ NSFontAttributeName: font, NSLinkAttributeName: url })];
-			}
-		}
+		NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"%@:%s", kSelectScheme, parent.id.c_str()]];
+		[value appendAttributedString:string(to_ns(parent.id.substr(0, 8)), @{ NSFontAttributeName: mono, NSLinkAttributeName: url })];
+		if(!parent.subject.empty())
+			[value appendAttributedString:string([@"  " stringByAppendingString:to_ns(parent.subject)])];
 		field(i == 0 ? (parents.size() == 1 ? @"Parent" : @"Parents") : @"", value);
 	}
 
@@ -330,12 +311,9 @@ static NSString* FormatDate (int64_t seconds)
 {
 	NSURL* url = [link isKindOfClass:NSURL.class] ? link : nil;
 	std::string commit = to_s(url.resourceSpecifier ?: @"");
-	if([url.scheme isEqualToString:kSelectScheme])
-		[_delegate commitView:self selectCommit:commit];
-	else if([url.scheme isEqualToString:kShowScheme])
-		[_delegate commitView:self showCommit:commit];
-	else
+	if(![url.scheme isEqualToString:kSelectScheme])
 		return NO;
+	[_delegate commitView:self selectCommit:commit];
 	return YES;
 }
 @end

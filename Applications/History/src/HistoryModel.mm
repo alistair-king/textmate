@@ -154,11 +154,11 @@ static BOOL IsRefChange (NSString* path, NSString* commonDir)
 	[_delegate historyModel:self didLoadRowsFrom:0];
 
 	std::vector<std::string> revisions = history::revisions(_snapshot, _filter);
-	if(revisions.empty()) // everything hidden
+	if(revisions.empty()) // no branches yet
 		return [self append:{ } finished:YES error:nil];
 
 	__weak HistoryModel* weakSelf = self;
-	_stream = [[HistoryLogStream alloc] initWithGit:_git arguments:history::log_arguments(_commonDir, revisions, _filter.first_parent) queue:_queue handler:^(std::vector<history::commit_t> const& commits, BOOL finished, NSString* error){
+	_stream = [[HistoryLogStream alloc] initWithGit:_git arguments:history::log_arguments(_commonDir, revisions) queue:_queue handler:^(std::vector<history::commit_t> const& commits, BOOL finished, NSString* error){
 		[weakSelf append:commits finished:finished error:error];
 	}];
 	_requesting = YES;
@@ -174,13 +174,13 @@ static BOOL IsRefChange (NSString* path, NSString* commonDir)
 		std::string folder = worktree.path.substr(worktree.path.rfind('/') + 1);
 		if(!worktree.branch.empty())
 			checkedOut[worktree.branch] = folder;
-		else if(history::shows_detached(_filter, worktree))
+		else if(worktree.detached && !worktree.head.empty())
 			labels[worktree.head].push_back({ history::label_t::detached, folder });
 	}
 	for(auto const& ref : snapshot.refs)
 	{
-		if(!history::shows_ref(snapshot, _filter, ref))
-			continue;
+		if(ref.commit.empty())
+			continue; // a tag on a tree or blob
 		history::label_t label = { ref.kind == history::ref_kind_t::branch ? history::label_t::branch : ref.kind == history::ref_kind_t::remote ? history::label_t::remote : history::label_t::tag, ref.short_name() };
 		auto worktree = checkedOut.find(ref.name);
 		if(worktree != checkedOut.end())
@@ -204,7 +204,7 @@ static BOOL IsRefChange (NSString* path, NSString* commonDir)
 	for(auto const& commit : commits)
 	{
 		_rowOfCommit.emplace(commit.id, _commits.size());
-		_rows.push_back(_layout.add(commit.id, history::graph_parents(commit.parents, _filter.first_parent)));
+		_rows.push_back(_layout.add(commit.id, commit.parents));
 		_graphWidth = std::max(_graphWidth, _rows.back().width);
 		_commits.push_back(commit);
 	}
@@ -243,14 +243,13 @@ static BOOL IsRefChange (NSString* path, NSString* commonDir)
 	NSString* git = _git, *commonDir = _commonDir;
 	std::string query = to_s([text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
 	std::vector<std::string> revisions = history::revisions(_snapshot, _filter);
-	bool firstParent = _filter.first_parent;
 	__weak HistoryModel* weakSelf = self;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 		auto matches = std::make_shared<std::set<std::string>>();
 		size_t const limit = 1000;
 		for(auto field : { history::search_field_t::message, history::search_field_t::author })
 		{
-			for(auto const& id : history::search_commits(git, commonDir, field, query, revisions, firstParent, limit))
+			for(auto const& id : history::search_commits(git, commonDir, field, query, revisions, limit))
 				matches->insert(id);
 		}
 		std::string commit = history::commit_for_prefix(git, commonDir, query);
@@ -311,31 +310,18 @@ static BOOL IsRefChange (NSString* path, NSString* commonDir)
 	});
 }
 
-- (void)readDetailOf:(history::commit_t const&)commitReference completion:(void(^)(history::commit_detail_t const& detail, std::vector<bool> const& parentsInView))completion
+- (void)readDetailOf:(history::commit_t const&)commitReference completion:(void(^)(history::commit_detail_t const& detail))completion
 {
 	history::commit_t commit = commitReference; // a block keeps a reference, not the object: copy it
 	NSUInteger read = ++_detailReads;
 	NSString* git = _git, *commonDir = _commonDir;
-	std::vector<std::string> revisions = history::revisions(_snapshot, _filter);
-	bool firstParent = _filter.first_parent;
-	// git log walks every parent of what it shows, so only first-parent mode
-	// leaves parents out: there, the second and later ones unless loaded.
-	std::vector<bool> known;
-	for(size_t i = 0; i < commit.parents.size(); ++i)
-		known.push_back(i == 0 || !firstParent || _rowOfCommit.count(commit.parents[i]));
 	__weak HistoryModel* weakSelf = self;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 		auto detail = std::make_shared<history::commit_detail_t>(history::read_commit_detail(git, commonDir, commit));
-		auto inView = std::make_shared<std::vector<bool>>(known);
-		for(size_t i = 0; i < commit.parents.size(); ++i)
-		{
-			if(!(*inView)[i])
-				(*inView)[i] = history::in_history(git, commonDir, commit.parents[i], revisions, firstParent);
-		}
 		dispatch_async(_queue, ^{
 			HistoryModel* model = weakSelf;
 			if(model && model->_detailReads == read)
-				completion(*detail, *inView);
+				completion(*detail);
 		});
 	});
 }
@@ -344,49 +330,21 @@ static BOOL IsRefChange (NSString* path, NSString* commonDir)
 
 static NSString* const kFiltersKey = @"HistoryFilters"; // common Git folder → filter
 
-static NSArray<NSNumber*>* KindNumbers (std::set<history::ref_kind_t> const& kinds)
-{
-	NSMutableArray* res = [NSMutableArray array];
-	for(auto kind : kinds)
-		[res addObject:@(int(kind))];
-	return res;
-}
-
+// Older versions also saved hidden refs and first-parent mode; those keys are ignored.
 + (history::filter_t)savedFilterForRepository:(NSString*)commonDir
 {
 	history::filter_t filter;
 	NSDictionary* saved = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kFiltersKey] objectForKey:commonDir];
 	if(![saved isKindOfClass:NSDictionary.class])
-	{
-		filter.hidden_kinds = { history::ref_kind_t::remote }; // a repository can have tens of thousands
 		return filter;
-	}
-	for(NSString* name in saved[@"hidden"])
-		filter.hidden.insert(to_s(name));
-	for(NSNumber* kind in saved[@"hiddenKinds"])
-	{
-		if(kind.intValue >= int(history::ref_kind_t::branch) && kind.intValue <= int(history::ref_kind_t::tag))
-			filter.hidden_kinds.insert(history::ref_kind_t(kind.intValue));
-	}
-	filter.worktrees_only = [saved[@"worktreesOnly"] boolValue];
-	filter.first_parent   = [saved[@"firstParent"] boolValue];
-	filter.base           = to_s(saved[@"base"] ?: @"");
+	filter.base = to_s(saved[@"base"] ?: @"");
 	return filter;
 }
 
 + (void)saveFilter:(history::filter_t const&)filter forRepository:(NSString*)commonDir
 {
-	NSMutableArray* hidden = [NSMutableArray array];
-	for(auto const& name : filter.hidden)
-		[hidden addObject:to_ns(name)];
 	NSMutableDictionary* filters = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kFiltersKey] mutableCopy] ?: [NSMutableDictionary dictionary];
-	filters[commonDir] = @{
-		@"hidden":        hidden,
-		@"hiddenKinds":   KindNumbers(filter.hidden_kinds),
-		@"worktreesOnly": @(filter.worktrees_only),
-		@"firstParent":   @(filter.first_parent),
-		@"base":          to_ns(filter.base),
-	};
+	filters[commonDir] = @{ @"base": to_ns(filter.base) };
 	[NSUserDefaults.standardUserDefaults setObject:filters forKey:kFiltersKey];
 }
 @end

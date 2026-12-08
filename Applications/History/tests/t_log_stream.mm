@@ -120,7 +120,7 @@ static bool Running (pid_t pid)
 void test_reads_in_pages_and_waits_between_them ()
 {
 	collector_t collector;
-	HistoryLogStream* stream = collector.stream(history::log_arguments(Repository(), { "refs/heads/main" }, false));
+	HistoryLogStream* stream = collector.stream(history::log_arguments(Repository(), { "refs/heads/main" }));
 	collector.on_queue(^{ [stream requestCommits:100]; });
 	OAK_ASSERT(collector.wait());
 	OAK_ASSERT(!collector.results->finished);
@@ -147,24 +147,10 @@ void test_reads_in_pages_and_waits_between_them ()
 	OAK_ASSERT_EQ(collector.results->commits[0].parents.size(), 2); // the tip, commit 2999, is a merge
 }
 
-void test_first_parent ()
-{
-	collector_t collector;
-	HistoryLogStream* stream = collector.stream(history::log_arguments(Repository(), { "refs/heads/main" }, true));
-	collector.on_queue(^{ [stream requestCommits:1000000]; });
-	collector.wait_until_finished();
-	OAK_ASSERT_EQ(collector.results->commits.size(), kCommits);
-	// %P still lists every parent: the layout must not use them all (see the plan).
-	size_t merges = 0;
-	for(auto const& commit : collector.results->commits)
-		merges += commit.parents.size() == 2 ? 1 : 0;
-	OAK_ASSERT_EQ(merges, kCommits / 50);
-}
-
 void test_cancel_stops_git_and_delivers_nothing_more ()
 {
 	collector_t collector;
-	HistoryLogStream* stream = collector.stream(history::log_arguments(Repository(), { "refs/heads/main" }, false));
+	HistoryLogStream* stream = collector.stream(history::log_arguments(Repository(), { "refs/heads/main" }));
 	collector.on_queue(^{ [stream requestCommits:100]; });
 	OAK_ASSERT(collector.wait());
 	pid_t pid = stream.pid;
@@ -188,7 +174,7 @@ void test_cancel_stops_git_and_delivers_nothing_more ()
 void test_git_failure_is_reported ()
 {
 	collector_t collector;
-	HistoryLogStream* stream = collector.stream(history::log_arguments(Repository(), { "refs/heads/nonexistent" }, false));
+	HistoryLogStream* stream = collector.stream(history::log_arguments(Repository(), { "refs/heads/nonexistent" }));
 	collector.on_queue(^{ [stream requestCommits:100]; });
 	OAK_ASSERT(collector.wait());
 	OAK_ASSERT(collector.results->finished);

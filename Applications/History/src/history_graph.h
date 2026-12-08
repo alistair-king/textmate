@@ -43,10 +43,6 @@ namespace history {
 		int width = 0;                  // columns used in this row
 	};
 
-	// The parents the graph draws: in first-parent mode only the first, as git
-	// log's own graph does. A commit keeps all its parents for its details.
-	std::vector<std::string> graph_parents (std::vector<std::string> const& parents, bool firstParent);
-
 	struct graph_layout_t
 	{
 		explicit graph_layout_t (std::string const& spine = "");

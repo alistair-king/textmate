@@ -3,13 +3,6 @@
 
 namespace history {
 
-	std::vector<std::string> graph_parents (std::vector<std::string> const& parents, bool firstParent)
-	{
-		if(firstParent && parents.size() > 1)
-			return { parents.front() };
-		return parents;
-	}
-
 	graph_layout_t::graph_layout_t (std::string const& spine)
 	{
 		if(!spine.empty())

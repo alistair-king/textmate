@@ -92,50 +92,54 @@ static NSString* LabelText (history::label_t const& label)
 	return text;
 }
 
+CGFloat const kHistoryLabelHeight = 16;
+
+CGFloat HistoryDrawLabel (history::label_t const& label, NSColor* lane, NSPoint origin, CGFloat maxWidth)
+{
+	lane = lane ?: NSColor.systemGrayColor;
+	NSFont* font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightMedium];
+	NSString* symbol = label.kind == history::label_t::tag ? @"tag.fill" : !label.worktree.empty() || label.kind == history::label_t::detached ? @"folder.fill" : label.kind == history::label_t::remote ? @"cloud" : nil;
+	NSColor* fill = label.kind == history::label_t::tag ? NSColor.quaternaryLabelColor : label.kind == history::label_t::remote ? NSColor.clearColor : [lane colorWithAlphaComponent:label.worktree.empty() && label.kind != history::label_t::detached ? 0.25 : 0.45];
+	NSColor* stroke = label.kind == history::label_t::remote ? [lane colorWithAlphaComponent:0.7] : nil;
+
+	NSMutableParagraphStyle* style = [NSMutableParagraphStyle new];
+	style.lineBreakMode = NSLineBreakByTruncatingTail;
+	NSDictionary* attributes = @{ NSFontAttributeName: font, NSForegroundColorAttributeName: NSColor.labelColor, NSParagraphStyleAttributeName: style };
+	NSString* text = LabelText(label);
+	CGFloat textWidth = ceil([text sizeWithAttributes:attributes].width);
+	CGFloat iconWidth = symbol ? 13 : 0;
+	NSRect pill = NSMakeRect(origin.x, origin.y, MIN(textWidth + iconWidth + 12, maxWidth), kHistoryLabelHeight);
+	NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(pill, 0.5, 0.5) xRadius:4 yRadius:4];
+	[fill setFill];
+	[path fill];
+	if(stroke)
+	{
+		[stroke setStroke];
+		[path stroke];
+	}
+	CGFloat textX = NSMinX(pill) + 6;
+	if(symbol)
+	{
+		NSImage* image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+		NSImageSymbolConfiguration* configuration = [NSImageSymbolConfiguration configurationWithPointSize:9 weight:NSFontWeightMedium];
+		image = [image imageWithSymbolConfiguration:configuration];
+		NSSize size = image.size;
+		[image drawInRect:NSMakeRect(textX, NSMidY(pill) - size.height / 2, size.width, size.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.8 respectFlipped:YES hints:nil];
+		textX += iconWidth;
+	}
+	[text drawInRect:NSMakeRect(textX, NSMinY(pill) + 1, NSMaxX(pill) - textX - 6, kHistoryLabelHeight) withAttributes:attributes];
+	return NSWidth(pill);
+}
+
 - (void)drawRect:(NSRect)dirtyRect
 {
 	NSRect bounds = self.bounds;
-	NSFont* font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightMedium];
-	CGFloat x = 2, pillHeight = 16, y = floor((NSHeight(bounds) - pillHeight) / 2);
-
+	CGFloat x = 2, y = floor((NSHeight(bounds) - kHistoryLabelHeight) / 2);
 	for(auto const& label : _labels)
 	{
 		if(x > NSWidth(bounds) / 2)
 			break; // leave room for the subject
-		NSString* symbol = label.kind == history::label_t::tag ? @"tag.fill" : !label.worktree.empty() || label.kind == history::label_t::detached ? @"folder.fill" : label.kind == history::label_t::remote ? @"cloud" : nil;
-		NSColor* lane = HistoryLaneColor(_laneColor);
-		NSColor* fill = label.kind == history::label_t::tag ? NSColor.quaternaryLabelColor : label.kind == history::label_t::remote ? NSColor.clearColor : [lane colorWithAlphaComponent:label.worktree.empty() && label.kind != history::label_t::detached ? 0.25 : 0.45];
-		NSColor* stroke = label.kind == history::label_t::remote ? [lane colorWithAlphaComponent:0.7] : nil;
-
-		NSDictionary* attributes = @{ NSFontAttributeName: font, NSForegroundColorAttributeName: NSColor.labelColor };
-		NSString* text = LabelText(label);
-		CGFloat textWidth = ceil([text sizeWithAttributes:attributes].width);
-		CGFloat iconWidth = symbol ? 13 : 0;
-		NSRect pill = NSMakeRect(x, y, MIN(textWidth + iconWidth + 12, 220), pillHeight);
-		NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(pill, 0.5, 0.5) xRadius:4 yRadius:4];
-		[fill setFill];
-		[path fill];
-		if(stroke)
-		{
-			[stroke setStroke];
-			[path stroke];
-		}
-		CGFloat textX = NSMinX(pill) + 6;
-		if(symbol)
-		{
-			NSImage* image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
-			NSImageSymbolConfiguration* configuration = [NSImageSymbolConfiguration configurationWithPointSize:9 weight:NSFontWeightMedium];
-			image = [image imageWithSymbolConfiguration:configuration];
-			NSSize size = image.size;
-			[image drawInRect:NSMakeRect(textX, NSMidY(pill) - size.height / 2, size.width, size.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.8 respectFlipped:YES hints:nil];
-			textX += iconWidth;
-		}
-		NSMutableParagraphStyle* style = [NSMutableParagraphStyle new];
-		style.lineBreakMode = NSLineBreakByTruncatingTail;
-		NSMutableDictionary* pillAttributes = [attributes mutableCopy];
-		pillAttributes[NSParagraphStyleAttributeName] = style;
-		[text drawInRect:NSMakeRect(textX, NSMinY(pill) + 1, NSMaxX(pill) - textX - 6, pillHeight) withAttributes:pillAttributes];
-		x = NSMaxX(pill) + 4;
+		x += HistoryDrawLabel(label, HistoryLaneColor(_laneColor), NSMakePoint(x, y), 220) + 4;
 	}
 
 	NSMutableParagraphStyle* style = [NSMutableParagraphStyle new];

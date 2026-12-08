@@ -79,13 +79,16 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
 - [ ] **Graph.** Lines are continuous and curve at branches and merges; merges
   have hollow dots; branch, worktree, remote and tag labels show before the
   subject. Scrolling down loads more ("… commits loaded").
-- [ ] **Sidebar and bar.** Unchecking a branch hides it; **Worktree branches
-  only** and **First parent only** change the graph; the search field finds a
-  message, an author and a hash prefix with Return and Shift-Return. Close and
-  reopen: the choices are kept.
-- [ ] **Tags and base.** Hide `main` with tags shown: tags only `main`
-  reaches go too. Choose another branch as the base: its line runs down the
-  leftmost column, with newer branches to its right.
+- [ ] **Sidebar and bar.** Worktrees and local branches show as pills in
+  their lines' colours (grey until their newest commit loads); clicking one
+  selects its commit, as does VoiceOver's press on a pill, which it reads by
+  name and counts. The search field finds a message, an author and a hash prefix with Return and
+  Shift-Return. Close and reopen: the base branch is kept.
+- [ ] **Remote branches and base.** In a repository with many remote
+  branches, the graph opens as quickly as with few, and remote branches only
+  label commits. Right-click a commit with a remote label and choose **Use as
+  Base Branch**: its line runs down the leftmost column, with newer branches to
+  its right, and it heads the sidebar's Branches.
 - [ ] **Detail.** Select a merge: its parents link to their rows, and its
   files are those against the first parent.
 - [ ] **File changes.** The changed files are a table below the message,

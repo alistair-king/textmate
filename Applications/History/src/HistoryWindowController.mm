@@ -27,8 +27,6 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 	NSProgressIndicator* _spinner;
 	HistorySidebar* _sidebar;
 	NSSearchField* _searchField;
-	NSButton* _worktreesOnly;
-	NSButton* _firstParent;
 
 	NSString* _searchText;            // what the matches are for; nil without a search
 	std::set<std::string> _matches;
@@ -133,11 +131,7 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 	_searchField.target = self;
 	_searchField.action = @selector(search:);
 	_searchField.toolTip = @"Return finds the next match, Shift-Return the previous one";
-	_worktreesOnly = [NSButton checkboxWithTitle:@"Worktree branches only" target:self action:@selector(toggleWorktreesOnly:)];
-	_worktreesOnly.toolTip = @"Show only branches checked out in a worktree, and the base branch";
-	_firstParent = [NSButton checkboxWithTitle:@"First parent only" target:self action:@selector(toggleFirstParent:)];
-	_firstParent.toolTip = @"Follow only the first parent of merges";
-	NSStackView* bar = [NSStackView stackViewWithViews:@[ _searchField, _worktreesOnly, _firstParent ]];
+	NSStackView* bar = [NSStackView stackViewWithViews:@[ _searchField ]];
 	bar.spacing = 12;
 	bar.edgeInsets = NSEdgeInsetsMake(6, 10, 6, 10);
 	[bar setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical]; // the graph, not the bar, takes spare height
@@ -249,6 +243,7 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 	CGFloat width = 12 + MAX(model.graphWidth, 1) * kHistoryLaneWidth;
 	if(width > graph.width)
 		graph.width = width;
+	[_sidebar redraw]; // branches whose tips just loaded take their lanes' colours
 	[self updateStatus];
 	[self restorePending];
 	[self scrolled:nil]; // a short first page may already be all that shows
@@ -295,7 +290,7 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 	if(_model.error)
 		status = [NSString stringWithFormat:@"Couldn’t read the history: %@", _model.error];
 	else if(_model.finished)
-		status = _model.count == 0 ? @"Nothing shown: everything is hidden" : [NSString stringWithFormat:@"%@ commit%@", count, _model.count == 1 ? @"" : @"s"];
+		status = _model.count == 0 ? @"No commits" : [NSString stringWithFormat:@"%@ commit%@", count, _model.count == 1 ? @"" : @"s"];
 	else
 		status = _model.count == 0 ? @"Reading history…" : [NSString stringWithFormat:@"%@ commits loaded…", count];
 
@@ -320,18 +315,21 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 	[self filterDidChange];
 }
 
-- (void)toggleWorktreesOnly:(NSButton*)sender
+- (void)sidebar:(HistorySidebar*)sidebar selectCommit:(std::string const&)commit
 {
-	history::filter_t filter = _model.filter;
-	filter.worktrees_only = sender.state == NSControlStateValueOn;
-	_model.filter = filter;
-	[self filterDidChange];
+	[self selectCommit:commit];
 }
 
-- (void)toggleFirstParent:(NSButton*)sender
+- (NSColor*)sidebar:(HistorySidebar*)sidebar colorOfCommit:(std::string const&)commit
+{
+	NSInteger row = [_model rowForCommit:commit];
+	return row < 0 ? nil : HistoryLaneColor([_model graphRowAtRow:row].color);
+}
+
+- (void)useAsBase:(NSMenuItem*)sender
 {
 	history::filter_t filter = _model.filter;
-	filter.first_parent = sender.state == NSControlStateValueOn;
+	filter.base = to_s(sender.representedObject);
 	_model.filter = filter;
 	[self filterDidChange];
 }
@@ -340,9 +338,7 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 - (void)filterDidChange
 {
 	history::filter_t filter = _model.filter;
-	_sidebar.filter      = filter;
-	_worktreesOnly.state = filter.worktrees_only ? NSControlStateValueOn : NSControlStateValueOff;
-	_firstParent.state   = filter.first_parent ? NSControlStateValueOn : NSControlStateValueOff;
+	_sidebar.filter = filter;
 	[HistoryModel saveFilter:filter forRepository:_commonDir];
 	_pendingFind = 0;
 	if(_searchText)
@@ -362,19 +358,15 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 	[self showSelectedCommit];
 }
 
-- (std::vector<history::parent_t>)parentsOf:(history::commit_t const&)commit inView:(std::vector<bool> const*)inView
+- (std::vector<history::parent_t>)parentsOf:(history::commit_t const&)commit
 {
 	std::vector<history::parent_t> parents;
-	for(size_t i = 0; i < commit.parents.size(); ++i)
+	for(auto const& id : commit.parents)
 	{
-		history::parent_t parent = { commit.parents[i] };
-		NSInteger row = [_model rowForCommit:parent.id];
+		history::parent_t parent = { id };
+		NSInteger row = [_model rowForCommit:id];
 		if(row >= 0)
 			parent.subject = [_model commitAtRow:row].subject;
-		if(inView)
-			parent.state = (*inView)[i] ? history::parent_t::in_view : history::parent_t::not_in_view;
-		else if(row >= 0)
-			parent.state = history::parent_t::in_view;
 		parents.push_back(parent);
 	}
 	return parents;
@@ -401,15 +393,15 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(kDetailPlaceholderDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 		HistoryWindowController* controller = weakSelf;
 		if(controller && controller->_detailRequests == request)
-			[controller->_commitView showCommit:&commit detail:nullptr parents:[controller parentsOf:commit inView:nullptr]];
+			[controller->_commitView showCommit:&commit detail:nullptr parents:[controller parentsOf:commit]];
 	});
-	[_model readDetailOf:commit completion:^(history::commit_detail_t const& detail, std::vector<bool> const& parentsInView){
+	[_model readDetailOf:commit completion:^(history::commit_detail_t const& detail){
 		HistoryWindowController* controller = weakSelf;
 		NSInteger selected = controller ? controller->_tableView.selectedRow : -1;
 		if(selected < 0 || selected >= NSInteger(controller->_model.count) || [controller->_model commitAtRow:selected].id != commit.id)
 			return; // deselected, or another commit selected since
 		++controller->_detailRequests; // no placeholder now
-		[controller->_commitView showCommit:&commit detail:&detail parents:[controller parentsOf:commit inView:&parentsInView]];
+		[controller->_commitView showCommit:&commit detail:&detail parents:[controller parentsOf:commit]];
 	}];
 }
 
@@ -489,15 +481,6 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 
 - (void)commitView:(HistoryCommitView*)view selectCommit:(std::string const&)commit
 {
-	[self selectCommit:commit];
-}
-
-- (void)commitView:(HistoryCommitView*)view showCommit:(std::string const&)commit
-{
-	history::filter_t filter = _model.filter;
-	filter.first_parent = false; // the only mode that leaves parents out
-	_model.filter = filter;
-	[self filterDidChange];
 	[self selectCommit:commit];
 }
 
@@ -651,7 +634,18 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 - (void)menuNeedsUpdate:(NSMenu*)menu
 {
 	[menu removeAllItems];
-	NSInteger row = _tableView.clickedRow;
+	[self addItemsForRow:_tableView.clickedRow toMenu:menu];
+}
+
+- (NSMenu*)menuForRow:(NSInteger)row
+{
+	NSMenu* menu = [NSMenu new];
+	[self addItemsForRow:row toMenu:menu];
+	return menu;
+}
+
+- (void)addItemsForRow:(NSInteger)row toMenu:(NSMenu*)menu
+{
 	if(row < 0 || row >= NSInteger(_model.count))
 		return;
 	std::string commit = [_model commitAtRow:row].id;
@@ -663,6 +657,23 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 		[menu addItem:NSMenuItem.separatorItem];
 		[HistoryActions addWorktreeItemsTo:menu path:to_ns(worktree.path) worktrees:_model.snapshot.worktrees];
 	}
+
+	// The branches and remote branches on this commit can be the base: the
+	// one way to choose a remote branch, as the sidebar lists only local ones.
+	std::string base = history::effective_base(_model.snapshot, _model.filter);
+	BOOL separated = NO;
+	for(auto const& ref : _model.snapshot.refs)
+	{
+		if(ref.commit != commit || ref.kind == history::ref_kind_t::tag)
+			continue;
+		if(!separated)
+			[menu addItem:NSMenuItem.separatorItem];
+		separated = YES;
+		NSMenuItem* item = [menu addItemWithTitle:[NSString stringWithFormat:@"Use “%@” as Base Branch", to_ns(ref.short_name())] action:@selector(useAsBase:) keyEquivalent:@""];
+		item.target = self;
+		item.representedObject = to_ns(ref.name);
+		item.state = ref.name == base ? NSControlStateValueOn : NSControlStateValueOff;
+	}
 }
 
 // Tests: what the user would see.
@@ -670,6 +681,7 @@ static NSTimeInterval const kDetailPlaceholderDelay = 0.3; // a commit's detail 
 - (NSTableView*)tableView        { return _tableView; }
 - (HistoryCommitView*)commitView { return _commitView; }
 - (CompareDiffView*)diffView     { return _diffView; }
+- (HistorySidebar*)sidebar       { return _sidebar; }
 - (std::string)topVisibleCommit  { return _topCommit; }
 
 // MARK: - Table

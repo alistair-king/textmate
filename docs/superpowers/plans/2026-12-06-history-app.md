@@ -341,6 +341,36 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
   428 ms with everything shown and 337 ms with remote branches hidden.
   Reading the refs alone went from 389 ms to about 100 ms.
 
+- **2026-12-08: a sidebar of branch pills.** With 10,000 remote branches the
+  collapsible, checkbox sections didn't help. Decisions (the user's):
+  - The graph walks local branches, detached worktrees and the base branch,
+    even a remote one, and nothing else: remote branches and tags only label.
+    `filter_t` keeps just `first_parent` and `base`; older saved hidden refs
+    are ignored.
+  - The sidebar lists worktrees, then the base and local branches, as pills
+    drawn like the graph's labels (`HistoryDrawLabel`, shared), in their tip
+    row's lane colour, grey until that row loads. No checkboxes; a click
+    selects the tip; ahead/behind counts stay after the pill.
+  - Remote Branches and Tags sections, and the bar's "Worktree branches only",
+    are gone. A remote base is chosen from the graph's context menu, which
+    lists each branch and remote branch on the commit.
+  - Tests: `history-filter` (the revisions), `history-model` (a remote branch
+    isn't walked or searched unless it's the base, then it's the spine; a
+    first-parent merge of it has a parent out of view; old saved keys
+    ignored) and `history-window` (pill texts, no checkboxes, colours equal to
+    the lane's, grey before loading, a click loading until the tip arrives,
+    choosing a remote base). Making grey pills coloured, or walking
+    `--remotes`, fails them.
+
+- **2026-12-08: no first-parent mode.** At the user's request the graph
+  always follows every parent; "First parent only" is gone, with everything
+  that existed only for it: `filter_t::first_parent`, the `firstParent`
+  arguments of `log_arguments` and `search_commits`, `graph_parents`,
+  `in_history`, and the detail pane's "not in this view — Show" parent state
+  (with every parent walked, each parent of a commit in the graph is in it).
+  A saved `firstParent` key is ignored. Their tests went with them; a model
+  test checks a merge's second parent, only reached through it, is loaded.
+
 ## Risks
 
 - **Slow first rows on huge repositories:** `--topo-order` must walk the whole
@@ -349,7 +379,6 @@ Each phase builds, passes `ctest`, and is shown to you before the next one start
   and suggests the command; it never writes one (read-only).
 - **Lane width explosion** when many branches are visible at once: lanes are
   capped in width and long-unused lanes are compacted, as Git Graph does.
-  "Worktree branches only" also helps.
 - **Detached HEADs and orphan branches** (several roots): the layout handles
   several roots, and the tests include them.
 

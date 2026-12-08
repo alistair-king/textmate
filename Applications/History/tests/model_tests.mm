@@ -68,8 +68,19 @@ static NSString* Git (NSArray* arguments, NSString* folder = nil)
 	return task.terminationStatus == 0 ? [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : nil;
 }
 
+// A new commit with an empty tree and `parents`.
+static NSString* CommitTree (NSString* repo, NSString* message, NSArray* parents)
+{
+	NSMutableArray* arguments = [NSMutableArray arrayWithObjects:@"commit-tree", @"-m", message, @"4b825dc642cb6eb9a060e54bf8d69288fbee4904", nil];
+	for(NSString* parent in parents)
+		[arguments addObjectsFromArray:@[ @"-p", parent ]];
+	return Git(arguments, repo);
+}
+
 // 2,500 commits on main by fast-import, a branch "side" off commit 100, a
-// branch "topic" merging side into main, a tag, and a detached worktree on main~10.
+// branch "topic" merging side into main, a tag, a detached worktree on main~10,
+// and a remote branch origin/feature on a commit "remote work" off main~20 that
+// nothing local reaches.
 static NSString* Fixture ()
 {
 	char real[PATH_MAX];
@@ -96,6 +107,7 @@ static NSString* Fixture ()
 	CHECK(import.terminationStatus == 0);
 	CHECK(Git(@[ @"tag", @"v1", @"main~5" ], repo) != nil);
 	CHECK(Git(@[ @"worktree", @"add", @"-q", @"--detach", @"../detached", @"main~10" ], repo) != nil);
+	CHECK(Git(@[ @"update-ref", @"refs/remotes/origin/feature", CommitTree(repo, @"remote work", @[ @"main~20" ]) ], repo) != nil);
 	return [repo stringByAppendingPathComponent:@".git"];
 }
 
@@ -177,29 +189,24 @@ static NSUInteger LoadAll (NSString* commonDir, history::filter_t const& filter,
 
 static void TestFilters (NSString* commonDir)
 {
-	std::string side = Git(@[ @"--git-dir", commonDir, @"rev-parse", @"side" ]).UTF8String;
-
-	history::filter_t hideSide;
-	hideSide.hidden = { "refs/heads/side" };
-	HistoryModel* model;
-	CHECK(LoadAll(commonDir, hideSide, &model) == 2502); // still reached through topic's merge
-	CHECK(LabelTexts(model, side).empty());              // but not labelled
-
-	history::filter_t firstParent = hideSide;
-	firstParent.first_parent = true;
-	CHECK(LoadAll(commonDir, firstParent, &model) == 2501); // side's commit is only a second parent
-	CHECK(model.graphWidth == 2); // topic beside the base's line (main), joining it at main's tip
-
-	history::filter_t worktrees; // main (the repository's own worktree), the detached one, and the base
-	worktrees.worktrees_only = true;
-	CHECK(LoadAll(commonDir, worktrees, &model) == 2500);
-	CHECK(LabelTexts(model, Git(@[ @"--git-dir", commonDir, @"rev-parse", @"main~5" ]).UTF8String).empty()); // no tags
-
-	// A tag on history no shown branch reaches labels nothing and adds nothing.
 	NSString* repo = commonDir.stringByDeletingLastPathComponent;
-	NSString* tree = Git(@[ @"hash-object", @"-w", @"-t", @"tree", @"/dev/null" ], repo);
-	NSString* orphan = Git(@[ @"commit-tree", @"-m", @"only tagged", [tree stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ], repo);
-	orphan = [orphan stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	std::string side = Git(@[ @"--git-dir", commonDir, @"rev-parse", @"side" ]).UTF8String;
+	std::string remote = Git(@[ @"--git-dir", commonDir, @"rev-parse", @"origin/feature" ]).UTF8String;
+
+	// Every local branch, never a remote branch that isn't the base.
+	HistoryModel* model;
+	CHECK(LoadAll(commonDir, { }, &model) == 2502);
+	CHECK(LabelTexts(model, side) == std::vector<std::string>({ "side" }));
+	CHECK([model rowForCommit:remote] == -1);
+
+	// A remote branch on a commit a local branch reaches is still a label.
+	CHECK(Git(@[ @"update-ref", @"refs/remotes/origin/main", @"main" ], repo) != nil);
+	CHECK(LoadAll(commonDir, { }, &model) == 2502);
+	CHECK(LabelTexts(model, Git(@[ @"--git-dir", commonDir, @"rev-parse", @"main" ]).UTF8String) == std::vector<std::string>({ "main", "origin/main" }));
+	CHECK(Git(@[ @"update-ref", @"-d", @"refs/remotes/origin/main" ], repo) != nil);
+
+	// A tag on history no branch reaches labels nothing and adds nothing.
+	NSString* orphan = CommitTree(repo, @"only tagged", @[ ]);
 	CHECK(Git(@[ @"tag", @"orphan", orphan ], repo) != nil);
 	CHECK(LoadAll(commonDir, { }, &model) == 2502);
 	CHECK([model rowForCommit:orphan.UTF8String] == -1);
@@ -217,20 +224,17 @@ static void TestFilters (NSString* commonDir)
 		}
 	}
 
-	history::filter_t nothing; // every section and the detached worktree hidden
-	nothing.hidden_kinds = { history::ref_kind_t::branch, history::ref_kind_t::remote, history::ref_kind_t::tag };
-	nothing.hidden = { [commonDir.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"detached"].UTF8String };
-	CHECK(LoadAll(commonDir, nothing) == 0);
-
-	// Changing the filter of a loaded model starts again from the same snapshot.
-	LoadAll(commonDir, { }, &model);
-	CHECK(model.count == 2502);
+	// Changing the filter of a loaded model starts again from the same snapshot:
+	// a remote base is walked, and is the spine.
 	ModelObserver* observer = [ModelObserver new]; // the delegate is weak: LoadAll's is gone
 	model.delegate = observer;
-	model.filter = firstParent;
+	history::filter_t remoteBase;
+	remoteBase.base = "refs/remotes/origin/feature";
+	model.filter = remoteBase;
 	CHECK(RunUntil(20, ^{ return observer.finished; }));
-	CHECK(model.count == 2501);
+	CHECK(model.count == 2503);
 	CHECK(model.generation == 1); // no new snapshot
+	CHECK([model rowForCommit:remote] >= 0 && [model graphRowAtRow:[model rowForCommit:remote]].column == 0);
 }
 
 static std::set<std::string> Search (HistoryModel* model, NSString* text)
@@ -255,13 +259,12 @@ static void TestSearch (NSString* commonDir)
 	CHECK(Search(model, @(third.substr(0, 10).c_str())) == std::set<std::string>({ third }));
 	CHECK(Search(model, @"no such text").empty());
 
-	// The filter applies: in first-parent mode side's commit isn't walked.
-	history::filter_t firstParent;
-	firstParent.hidden = { "refs/heads/side" };
-	firstParent.first_parent = true;
-	LoadAll(commonDir, firstParent, &model);
-	CHECK(Search(model, @"side work").empty());
-	CHECK([model rowForCommit:third] >= 0);
+	// Only what the graph walks: not the remote branch, unless it's the base.
+	CHECK(Search(model, @"remote work").empty());
+	history::filter_t remoteBase;
+	remoteBase.base = "refs/remotes/origin/feature";
+	LoadAll(commonDir, remoteBase, &model);
+	CHECK(Search(model, @"remote work").size() == 1);
 
 	// A later search supersedes an earlier one.
 	__block int completions = 0;
@@ -272,76 +275,67 @@ static void TestSearch (NSString* commonDir)
 	CHECK(completions == 10);
 }
 
-static std::vector<bool> ParentsInView (HistoryModel* model, std::string const& id, history::commit_detail_t* detail = nullptr)
+static history::commit_detail_t ReadDetail (HistoryModel* model, std::string const& id)
 {
-	__block std::vector<bool> res;
+	__block history::commit_detail_t res;
 	__block BOOL done = NO;
 	NSInteger row = [model rowForCommit:id];
 	CHECK(row >= 0);
 	if(row < 0)
 		return res;
-	[model readDetailOf:[model commitAtRow:row] completion:^(history::commit_detail_t const& d, std::vector<bool> const& inView){
-		if(detail)
-			*detail = d;
-		res = inView;
+	[model readDetailOf:[model commitAtRow:row] completion:^(history::commit_detail_t const& detail){
+		res = detail;
 		done = YES;
 	}];
 	CHECK(RunUntil(10, ^{ return done; }));
 	return res;
 }
 
-static void TestDetailParents (NSString* commonDir)
+static void TestDetail (NSString* commonDir)
 {
 	std::string topic = Git(@[ @"--git-dir", commonDir, @"rev-parse", @"topic" ]).UTF8String;
 	HistoryModel* model;
 	LoadAll(commonDir, { }, &model);
-	history::commit_detail_t detail;
-	CHECK(ParentsInView(model, topic, &detail) == std::vector<bool>({ true, true }));
+	history::commit_detail_t detail = ReadDetail(model, topic);
 	CHECK(detail.message == "merge side");
 	CHECK(detail.files_available && detail.files.empty()); // fast-import commits have no files
 
 	// The commit passed in is gone before git runs, as when the window passes a local copy.
-	__block std::vector<bool> fromTemporary;
+	__block std::string fromTemporary;
 	@autoreleasepool {
 		history::commit_t temporary = [model commitAtRow:[model rowForCommit:topic]];
-		[model readDetailOf:temporary completion:^(history::commit_detail_t const&, std::vector<bool> const& inView){ fromTemporary = inView; }];
+		[model readDetailOf:temporary completion:^(history::commit_detail_t const& detail){ fromTemporary = detail.message; }];
 		temporary = { };
 	}
 	CHECK(RunUntil(10, ^{ return (BOOL)!fromTemporary.empty(); }));
-	CHECK(fromTemporary == std::vector<bool>({ true, true }));
+	CHECK(fromTemporary == "merge side");
 
-	history::filter_t firstParent;
-	firstParent.first_parent = true;
-	LoadAll(commonDir, firstParent, &model); // side is still a tip of its own
-	CHECK(ParentsInView(model, topic) == std::vector<bool>({ true, true }));
-
-	firstParent.hidden = { "refs/heads/side" };
-	LoadAll(commonDir, firstParent, &model); // now nothing reaches it
-	CHECK(ParentsInView(model, topic) == std::vector<bool>({ true, false }));
-
-	history::filter_t hidden; // hiding side outside first-parent mode leaves it reachable
-	hidden.hidden = { "refs/heads/side" };
-	LoadAll(commonDir, hidden, &model);
-	CHECK(ParentsInView(model, topic) == std::vector<bool>({ true, true }));
+	// Every parent of a commit in the graph is in it: a merge of the remote branch brings in its commit.
+	NSString* repo = commonDir.stringByDeletingLastPathComponent;
+	std::string pulled = CommitTree(repo, @"merge remote", @[ @"main", @"origin/feature" ]).UTF8String;
+	CHECK(Git(@[ @"branch", @"pulled", @(pulled.c_str()) ], repo) != nil);
+	LoadAll(commonDir, { }, &model);
+	CHECK([model rowForCommit:Git(@[ @"--git-dir", commonDir, @"rev-parse", @"origin/feature" ]).UTF8String] >= 0);
+	CHECK(Git(@[ @"branch", @"-D", @"pulled" ], repo) != nil);
 }
 
 static void TestSavedFilters ()
 {
 	NSString* repository = [@"/nonexistent/" stringByAppendingString:NSUUID.UUID.UUIDString];
-	history::filter_t unsaved; // remote branches hidden until shown
-	unsaved.hidden_kinds = { history::ref_kind_t::remote };
-	CHECK([HistoryModel savedFilterForRepository:repository] == unsaved);
+	CHECK([HistoryModel savedFilterForRepository:repository] == history::filter_t());
 	history::filter_t filter;
-	filter.hidden = { "refs/heads/x", "/some/worktree" };
-	filter.hidden_kinds = { history::ref_kind_t::tag };
-	filter.worktrees_only = true;
-	filter.first_parent = true;
 	filter.base = "refs/heads/develop";
 	[HistoryModel saveFilter:filter forRepository:repository];
 	CHECK([HistoryModel savedFilterForRepository:repository] == filter);
-	CHECK([HistoryModel savedFilterForRepository:@"/another"] == unsaved);
+	CHECK([HistoryModel savedFilterForRepository:@"/another"] == history::filter_t());
 
-	history::filter_t everything; // showing them all is remembered too
+	// What older versions saved: the hidden refs and first-parent mode are ignored.
+	NSMutableDictionary* old = [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"HistoryFilters"] mutableCopy];
+	old[repository] = @{ @"hidden": @[ @"refs/heads/x" ], @"hiddenKinds": @[ @1 ], @"worktreesOnly": @YES, @"firstParent": @YES, @"base": @"refs/heads/develop" };
+	[NSUserDefaults.standardUserDefaults setObject:old forKey:@"HistoryFilters"];
+	CHECK([HistoryModel savedFilterForRepository:repository] == filter);
+
+	history::filter_t everything; // the defaults are remembered too
 	[HistoryModel saveFilter:everything forRepository:repository];
 	CHECK([HistoryModel savedFilterForRepository:repository] == everything);
 
@@ -455,9 +449,7 @@ int main (int argc, char const* argv[])
 	@autoreleasepool {
 		if(argc == 3 && strcmp(argv[1], "--benchmark") == 0)
 		{
-			history::filter_t defaults; // as for a repository opened the first time
-			defaults.hidden_kinds = { history::ref_kind_t::remote };
-			return Benchmark(@(argv[2]), { }, "everything shown") | Benchmark(@(argv[2]), defaults, "remote branches hidden");
+			return Benchmark(@(argv[2]), { }, "local branches and the base");
 		}
 
 		NSString* commonDir = Fixture();
@@ -467,7 +459,7 @@ int main (int argc, char const* argv[])
 		TestFilters(commonDir);
 		TestSearch(commonDir);
 		TestSavedFilters();
-		TestDetailParents(commonDir);
+		TestDetail(commonDir);
 		TestWatching(commonDir);
 		[NSFileManager.defaultManager removeItemAtPath:commonDir.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent error:nil];
 	}

@@ -135,13 +135,11 @@ namespace history {
 		return detail;
 	}
 
-	std::vector<std::string> search_commits (NSString* git, NSString* commonDir, search_field_t field, std::string const& text, std::vector<std::string> const& tips, bool firstParent, size_t limit)
+	std::vector<std::string> search_commits (NSString* git, NSString* commonDir, search_field_t field, std::string const& text, std::vector<std::string> const& tips, size_t limit)
 	{
 		if(text.empty() || tips.empty())
 			return { };
 		std::vector<std::string> arguments = { "log", "--topo-order", "--format=%H", "-i", "--fixed-strings", "--max-count=" + std::to_string(limit), (field == search_field_t::message ? "--grep=" : "--author=") + text };
-		if(firstParent)
-			arguments.push_back("--first-parent");
 		arguments.insert(arguments.end(), tips.begin(), tips.end());
 		arguments.push_back("--");
 		std::vector<std::string> ids;
@@ -161,25 +159,6 @@ namespace history {
 		return ids;
 	}
 
-	bool in_history (NSString* git, NSString* commonDir, std::string const& commit, std::vector<std::string> const& revisions, bool firstParent)
-	{
-		if(revisions.empty())
-			return false;
-		std::vector<std::string> arguments;
-		if(firstParent) // --not would also follow only first parents of the excluded side, so list the walk
-				arguments = { "rev-list", "--first-parent" };
-		else	arguments = { "rev-list", "-1", commit, "--not" }; // nothing left when the revisions reach it
-		arguments.insert(arguments.end(), revisions.begin(), revisions.end());
-		arguments.push_back("--");
-		std::string output = Git(git, commonDir, arguments);
-		if(output == NULL_STR)
-			return false;
-		if(!firstParent)
-			return output.empty();
-		size_t found = output.find(commit + "\n");
-		return found != std::string::npos && (found == 0 || output[found-1] == '\n');
-	}
-
 	std::string commit_for_prefix (NSString* git, NSString* commonDir, std::string const& prefix)
 	{
 		if(prefix.size() < 4 || prefix.size() > 40 || prefix.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
@@ -190,11 +169,9 @@ namespace history {
 		return output == NULL_STR ? "" : output;
 	}
 
-	std::vector<std::string> log_arguments (NSString* commonDir, std::vector<std::string> const& tips, bool firstParent)
+	std::vector<std::string> log_arguments (NSString* commonDir, std::vector<std::string> const& tips)
 	{
 		std::vector<std::string> arguments = { "--git-dir=" + to_s(commonDir), "-c", kNoSignatures, "log", "-z", "--topo-order", std::string("--format=") + log_format };
-		if(firstParent)
-			arguments.push_back("--first-parent");
 		arguments.insert(arguments.end(), tips.begin(), tips.end());
 		arguments.push_back("--");
 		return arguments;
