@@ -88,7 +88,8 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   leftmost column, with newer branches to its right.
 - [ ] **Detail.** Select a merge: its parents link to their rows, and its
   files are those against the first parent.
-- [ ] **File changes.** Click a changed file: its old and new versions show
+- [ ] **File changes.** The changed files are a table below the message,
+  rows in alternating colours; ↓ and ↑ step through them. Click a changed file: its old and new versions show
   side by side below the graph and detail, highlighted, with the repository path in the
   headers and no copy arrows. Select another commit: the diff clears. Click
   into the diff and press ⌘F: its find bar opens; click the graph and press
