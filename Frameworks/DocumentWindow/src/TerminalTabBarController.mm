@@ -138,9 +138,20 @@
 	NSMenuItem* rename = [menu addItemWithTitle:@"Rename Tab…" action:@selector(renameTabFromMenu:) keyEquivalent:@""];
 	rename.target = self;
 	rename.representedObject = identifiers[index];
-	NSMenuItem* move = [menu addItemWithTitle:@"Move Tab to New Window" action:@selector(detachTabFromMenu:) keyEquivalent:@""];
-	move.target = self;
-	move.representedObject = identifiers[index];
+	NSMenu* moveMenu = [[NSMenu alloc] initWithTitle:@"Move Tab To"];
+	NSMenuItem* newWindow = [moveMenu addItemWithTitle:@"New Window" action:@selector(detachTabFromMenu:) keyEquivalent:@""];
+	newWindow.target = self;
+	newWindow.representedObject = identifiers[index];
+	NSArray<NSWindow*>* windows = self.moveDestinationsProvider ? self.moveDestinationsProvider() : @[ ];
+	if(windows.count)
+		[moveMenu addItem:NSMenuItem.separatorItem];
+	for(NSWindow* window in windows)
+	{
+		NSMenuItem* item = [moveMenu addItemWithTitle:window.title action:@selector(moveTabFromMenu:) keyEquivalent:@""];
+		item.target = self;
+		item.representedObject = @[ identifiers[index], window ];
+	}
+	[menu addItemWithTitle:@"Move Tab To" action:NULL keyEquivalent:@""].submenu = moveMenu;
 	[menu addItem:NSMenuItem.separatorItem];
 	NSArray* groups = @[
 		@[ identifiers[index] ],
@@ -161,6 +172,8 @@
 {
 	if(item.action == @selector(detachTabFromMenu:))
 		return self.detachSessionHandler != nil && self.controller.sessionIdentifiers.count > 1;
+	if(item.action == @selector(moveTabFromMenu:))
+		return self.moveSessionHandler != nil && [self.controller.sessionIdentifiers containsObject:[item.representedObject firstObject]];
 	if(item.action == @selector(renameTabFromMenu:))
 		return [self.controller.sessionIdentifiers containsObject:item.representedObject];
 	if(item.action == @selector(closeTabsFromMenu:))
@@ -171,6 +184,12 @@
 {
 	if(self.detachSessionHandler)
 		self.detachSessionHandler(sender.representedObject);
+}
+- (void)moveTabFromMenu:(NSMenuItem*)sender
+{
+	NSArray* tabAndWindow = sender.representedObject;
+	if(self.moveSessionHandler)
+		self.moveSessionHandler(tabAndWindow.firstObject, tabAndWindow.lastObject);
 }
 // A route to renaming besides command-click, reachable with VoiceOver (VO-⇧-M opens the tab's context menu).
 - (void)renameTabFromMenu:(NSMenuItem*)sender

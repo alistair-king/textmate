@@ -563,6 +563,36 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			[destination showWindow:nil];
 			[destination.terminalPanelController focusTerminal];
 		};
+		self.terminalPanelController.moveDestinationsProvider = ^NSArray<NSWindow*>*{
+			NSMutableArray<NSWindow*>* windows = [NSMutableArray array];
+			for(DocumentWindowController* controller in SortedControllers())
+			{
+				if(controller != terminalOwner)
+					[windows addObject:controller.window];
+			}
+			return windows;
+		};
+		self.terminalPanelController.moveSessionHandler = ^(NSUUID* identifier, NSWindow* window){
+			DocumentWindowController* source = terminalOwner;
+			DocumentWindowController* destination = nil;
+			for(DocumentWindowController* controller in SortedControllers())
+			{
+				if(controller.window == window && controller != source)
+					destination = controller;
+			}
+			if(!source || !destination)
+				return;
+			[destination.terminalPanelController takeTerminalSession:identifier fromPanel:source.terminalPanelController];
+			destination.terminalPanelController.panelVisible = YES;
+			[destination updateTerminalTheme];
+			if(destination.window.isMiniaturized)
+				[destination.window deminiaturize:nil];
+			[destination showWindow:nil];
+			[destination.terminalPanelController focusTerminal];
+			// As when the last tab is dragged away: a window kept only for this terminal closes.
+			if(source.terminalPanelController.terminalSessionIdentifiers.count == 0 && source.terminalPanelController.lastSessionClosedHandler)
+				source.terminalPanelController.lastSessionClosedHandler();
+		};
 
 		OakAddAutoLayoutViewsToSuperview(@[ self.terminalPanelController.view ], self.window.contentView);
 		self.window.initialFirstResponder = self.textView;
