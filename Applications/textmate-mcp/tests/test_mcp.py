@@ -322,12 +322,15 @@ class MCPTests(unittest.TestCase):
         invalid = [("read_document", {"documentId": long_id}), ("get_diagnostics", {"documentId": long_id}),
                    ("get_diagnostics", {"reportId": long_id}), ("navigate_editor", {"documentId": long_id}),
                    ("navigate_editor", {"documentId": "d", "revision": long_id}), ("navigate_editor", {"path": long_path}),
+                   ("move_terminal_to_folder", {"path": long_path}), ("move_terminal_to_folder", {"path": "relative"}),
+                   ("move_terminal_to_folder", {}),
                    ("get_editor_changes", {"cursor": long_id})]
         replies = self.run_server([INITIALIZE, READY] + [request(i+2, "tools/call", name=name, arguments=args)
             for i, (name, args) in enumerate(invalid)])
         self.assertTrue(all(reply["error"]["code"] == -32602 for reply in replies[1:]))
         for name, key, limit in [("read_document", "documentId", 256), ("get_diagnostics", "reportId", 256),
-                                 ("navigate_editor", "path", 4096), ("navigate_editor", "revision", 256)]:
+                                 ("navigate_editor", "path", 4096), ("navigate_editor", "revision", 256),
+                                 ("move_terminal_to_folder", "path", 4096)]:
             self.assertEqual(tools[name][key]["maxLength"], limit, f"{name}.{key}")
             self.assertEqual(tools[name][key]["minLength"], 1, f"{name}.{key}")
 
@@ -364,10 +367,10 @@ class MCPTests(unittest.TestCase):
         self.assertEqual([t["name"] for t in tools],
                          ["get_editor_context", "list_open_documents", "read_document", "get_diagnostics",
                           "get_definition", "find_references", "get_document_symbols", "search_workspace_symbols",
-                          "get_hover", "navigate_editor", "propose_document_edits", "get_edit_proposal_status",
+                          "get_hover", "navigate_editor", "move_terminal_to_folder", "propose_document_edits", "get_edit_proposal_status",
                           "get_editor_changes", "a2a_opt_in", "a2a_claim", "a2a_reply", "a2a_send_review", "a2a_wait_review", "a2a_get_task", "a2a_cancel_task", "a2a_list_reviewers"])
         self.assertEqual({t["name"] for t in tools if not t["annotations"]["readOnlyHint"]},
-                         {"navigate_editor", "propose_document_edits", "a2a_opt_in", "a2a_claim", "a2a_reply", "a2a_send_review", "a2a_cancel_task"})
+                         {"navigate_editor", "move_terminal_to_folder", "propose_document_edits", "a2a_opt_in", "a2a_claim", "a2a_reply", "a2a_send_review", "a2a_cancel_task"})
         self.assertEqual({t["name"] for t in tools if t["annotations"]["openWorldHint"]},
                          {"a2a_claim", "a2a_reply", "a2a_send_review", "a2a_wait_review", "a2a_get_task"})
         self.assertEqual({t["name"] for t in tools if t["annotations"]["destructiveHint"]}, {"a2a_cancel_task"})

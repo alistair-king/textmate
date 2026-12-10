@@ -21,6 +21,8 @@ extern NSString* const kTerminalPanelPositionBottom;
 // Placement precedence: user defaults seed new windows, saved session state overrides them on restore, and a detached window copies its source panel.
 - (void)takePlacementFromPanel:(TerminalPanelViewController*)source;
 @property (nonatomic, copy) void (^detachSessionHandler)(NSUUID*);
+@property (nonatomic, copy) NSArray<NSWindow*>* (^moveDestinationsProvider)(void); // other windows, for Move Tab To ▸
+@property (nonatomic, copy) void (^moveSessionHandler)(NSUUID*, NSWindow*);
 @property (nonatomic, copy) void (^lastSessionClosedHandler)(void); // not called when sessions are moved out or the panel is stopped
 @property (nonatomic, copy) void (^openTerminalFile)(NSURL*, NSInteger, NSInteger);
 @property (nonatomic, copy) NSString* terminalShellPath;                // overrides the account's login shell; for tests

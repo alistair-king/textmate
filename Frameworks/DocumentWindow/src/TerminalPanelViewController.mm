@@ -185,6 +185,12 @@ typedef NS_ENUM(NSInteger, TerminalDividerDrag) {
 		_terminalTabBarController.detachSessionHandler = ^(NSUUID* identifier){
 			if(weakSelf.detachSessionHandler) weakSelf.detachSessionHandler(identifier);
 		};
+		_terminalTabBarController.moveDestinationsProvider = ^NSArray<NSWindow*>*{
+			return weakSelf.moveDestinationsProvider ? weakSelf.moveDestinationsProvider() : @[ ];
+		};
+		_terminalTabBarController.moveSessionHandler = ^(NSUUID* identifier, NSWindow* window){
+			if(weakSelf.moveSessionHandler) weakSelf.moveSessionHandler(identifier, window);
+		};
 		// The tab bar owns the controller's `tabsDidChange` block; this rides on its single reload seam.
 		_terminalTabBarController.tabsDidReloadHandler = ^{
 			if(weakSelf.terminalAttentionDidChange)

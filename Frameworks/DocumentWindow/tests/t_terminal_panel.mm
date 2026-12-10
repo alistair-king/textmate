@@ -6,6 +6,7 @@
 #import "../src/DocumentWindowController.h"
 #import "../src/ProjectLayoutView.h"
 #import <FileBrowser/FileBrowserViewController.h>
+#import <Preferences/TerminalGroups.h>
 
 // A plain sh without rc files, so tests do not depend on the user's login shell or dotfiles.
 static TerminalPanelViewController* MakePanel (NSView* content)
@@ -330,6 +331,95 @@ void test_terminal_attention_drives_window_subtitle ()
 
 				[panel stopTerminal];
 			}
+			[DocumentWindowController enableSessionSave];
+		}
+	});
+}
+
+static NSMenu* MoveTabMenu (TerminalPanelViewController* panel, NSInteger index)
+{
+	OakTabBarView* tabBar = FindTabBarView(panel.view);
+	[tabBar setValue:@(index) forKey:@"tag"]; // the clicked tab, as a right-click sets it
+	return [[tabBar.delegate menuForTabBarView:tabBar] itemWithTitle:@"Move Tab To"].submenu;
+}
+
+// The submenu's item for `window`; other tests' windows may be listed too.
+static NSMenuItem* ItemForWindow (NSMenu* menu, NSWindow* window)
+{
+	for(NSMenuItem* item in menu.itemArray)
+	{
+		if([item.representedObject isKindOfClass:NSArray.class] && [item.representedObject lastObject] == window)
+			return item;
+	}
+	return nil;
+}
+
+static BOOL IsEnabled (NSMenuItem* item)
+{
+	return [(id <NSMenuItemValidation>)item.target validateMenuItem:item];
+}
+
+// Move Tab To ▸ lists the other windows; choosing one moves the live session there, also the last one.
+void test_terminal_move_tab_to_window ()
+{
+	dispatch_sync(dispatch_get_main_queue(), ^{
+		@autoreleasepool
+		{
+			[NSApplication sharedApplication];
+			[DocumentWindowController disableSessionSave];
+			DocumentWindowController* source      = [[DocumentWindowController alloc] init];
+			DocumentWindowController* destination = [[DocumentWindowController alloc] init];
+			TerminalPanelViewController* sourcePanel      = [source valueForKey:@"terminalPanelController"];
+			TerminalPanelViewController* destinationPanel = [destination valueForKey:@"terminalPanelController"];
+			for(TerminalPanelViewController* panel in @[ sourcePanel, destinationPanel ])
+			{
+				panel.terminalShellPath      = @"/bin/sh";
+				panel.terminalShellArguments = @[ ];
+			}
+			[destination showWindow:nil];
+			[source showWindow:nil];
+			[sourcePanel startTerminal];
+			if(sourcePanel.hasTerminal) // built without the Swift terminal component, or no shell could start
+			{
+				[sourcePanel openTabsOfTerminalGroup:@{ kTerminalGroupTabsKey: @[ @{ } ] }]; // a second plain shell
+				NSArray<NSUUID*>* sessions = sourcePanel.terminalSessionIdentifiers;
+				OAK_ASSERT(sessions.count == 2);
+				sourcePanel.panelVisible = YES;
+
+				NSMenu* menu = MoveTabMenu(sourcePanel, 0);
+				OAK_ASSERT(menu != nil);
+				OAK_ASSERT([[menu itemAtIndex:0].title isEqualToString:@"New Window"]);
+				OAK_ASSERT(IsEnabled([menu itemAtIndex:0]));
+				OAK_ASSERT([menu itemAtIndex:1].isSeparatorItem);
+				OAK_ASSERT(ItemForWindow(menu, source.window) == nil); // a window doesn't offer itself
+				NSMenuItem* moveItem = ItemForWindow(menu, destination.window);
+				OAK_ASSERT(moveItem != nil);
+				OAK_ASSERT([moveItem.title isEqualToString:destination.window.title]);
+				OAK_ASSERT(IsEnabled(moveItem));
+
+				[NSApp sendAction:moveItem.action to:moveItem.target from:moveItem];
+				OAK_ASSERT([sourcePanel.terminalSessionIdentifiers isEqualToArray:@[ sessions[1] ]]);
+				OAK_ASSERT([destinationPanel.terminalSessionIdentifiers isEqualToArray:@[ sessions[0] ]]);
+				OAK_ASSERT(destinationPanel.panelVisible);
+
+				// The only tab: not to a new window, but to another one.
+				menu = MoveTabMenu(sourcePanel, 0);
+				OAK_ASSERT(!IsEnabled([menu itemAtIndex:0]));
+				moveItem = ItemForWindow(menu, destination.window);
+				OAK_ASSERT(IsEnabled(moveItem));
+				[NSApp sendAction:moveItem.action to:moveItem.target from:moveItem];
+				OAK_ASSERT(sourcePanel.terminalSessionIdentifiers.count == 0);
+				OAK_ASSERT([destinationPanel.terminalSessionIdentifiers isEqualToArray:(@[ sessions[0], sessions[1] ])]);
+
+				menu = MoveTabMenu(destinationPanel, 0);
+				OAK_ASSERT(ItemForWindow(menu, destination.window) == nil);
+				OAK_ASSERT(ItemForWindow(menu, source.window) != nil);
+
+				[destinationPanel stopTerminal];
+				[sourcePanel stopTerminal];
+			}
+			[source.window close];
+			[destination.window close];
 			[DocumentWindowController enableSessionSave];
 		}
 	});
