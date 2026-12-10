@@ -866,6 +866,100 @@ void test_editor_context_real_terminal_transfer_and_window_close ()
     OAK_ASSERT([context_test_query(secondEnvironment)[@"code"] isEqual:@"session_unavailable"]);
 }
 
+static DocumentWindowController* context_test_window (NSString* windowId)
+{
+    for(NSWindow* window in NSApp.windows) {
+        if([window.delegate isKindOfClass:DocumentWindowController.class] && [((DocumentWindowController*)window.delegate).identifier.UUIDString isEqual:windowId])
+            return (DocumentWindowController*)window.delegate;
+    }
+    return nil;
+}
+
+// An agent moves its own terminal to a worktree's window: the folder's window
+// opens, the reply arrives although the session changed windows mid-request,
+// and later queries answer from the new window.
+void test_editor_context_move_terminal_to_folder ()
+{
+    char buffer[] = "/tmp/tm-move-terminal-XXXXXX";
+    OAK_ASSERT(mkdtemp(buffer) != NULL);
+    char resolved[PATH_MAX];
+    OAK_ASSERT(realpath(buffer, resolved) != NULL);
+    NSString* folder = [NSString stringWithUTF8String:resolved]; // /private/tmp/…, as TextMate resolves it
+    NSString* file = [folder stringByAppendingPathComponent:@"file.txt"];
+    OAK_ASSERT([@"text" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+
+    __block DocumentWindowController* first;
+    __block OakDocument* document;
+    __block TerminalPanelViewController* firstPanel;
+    __block NSUUID* session;
+    __block NSDictionary* environment;
+    __block BOOL loaded = NO;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [NSApplication sharedApplication];
+        [DocumentWindowController disableSessionSave];
+        first = [[DocumentWindowController alloc] init];
+        document = [OakDocument documentWithString:@"unsaved" fileType:@"text.plain" customName:@"first document"];
+        [document loadModalForWindow:nil completionHandler:^(OakDocumentIOResult status, NSString*, oak::uuid_t const&){
+            loaded = status == OakDocumentIOResultSuccess;
+            dispatch_semaphore_signal(done);
+        }];
+    });
+    OAK_ASSERT(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)) == 0);
+    OAK_ASSERT(loaded);
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [first setDocuments:@[document]]; [first setSelectedDocument:document];
+        [first showWindow:nil];
+        firstPanel = [first valueForKey:@"terminalPanelController"];
+        firstPanel.terminalDirectoryProvider = ^{ return NSTemporaryDirectory(); };
+        firstPanel.terminalShellPath = @"/bin/sh";
+        firstPanel.terminalShellArguments = @[ ];
+        [firstPanel startTerminal];
+        session = firstPanel.terminalSessionIdentifiers.firstObject;
+        environment = firstPanel.contextEnvironmentProvider(session);
+    });
+    if(!session) // built without the Swift terminal component
+        return;
+    NSString* firstWindowId = context_test_query(environment, @"get_connection_status")[@"windowId"];
+
+    OAK_ASSERT([context_test_query(environment, @"move_terminal_to_folder", @{ @"path": @"relative/folder" })[@"code"] isEqual:@"invalid_arguments"]);
+    OAK_ASSERT([context_test_query(environment, @"move_terminal_to_folder", @{ @"path": folder, @"focus": @YES })[@"code"] isEqual:@"invalid_arguments"]);
+    OAK_ASSERT([context_test_query(environment, @"move_terminal_to_folder", @{ @"path": [folder stringByAppendingPathComponent:@"missing"] })[@"code"] isEqual:@"folder_unavailable"]);
+    OAK_ASSERT([context_test_query(environment, @"move_terminal_to_folder", @{ @"path": file })[@"code"] isEqual:@"folder_unavailable"]);
+
+    NSDictionary* moved = context_test_query(environment, @"move_terminal_to_folder", @{ @"path": folder });
+    OAK_ASSERT([moved[@"status"] isEqual:@"moved"]);
+    OAK_ASSERT([moved[@"projectPath"] isEqual:folder]);
+    OAK_ASSERT(![moved[@"windowId"] isEqual:firstWindowId]);
+    OAK_ASSERT([context_test_query(environment, @"get_connection_status")[@"windowId"] isEqual:moved[@"windowId"]]);
+    OAK_ASSERT([context_test_query(environment, @"list_open_documents")[@"projectPath"] isEqual:folder]);
+
+    __block DocumentWindowController* destination;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        destination = context_test_window(moved[@"windowId"]);
+        OAK_ASSERT(destination != nil);
+        TerminalPanelViewController* panel = [destination valueForKey:@"terminalPanelController"];
+        OAK_ASSERT([panel.terminalSessionIdentifiers containsObject:session]);
+        OAK_ASSERT(panel.panelVisible);
+        OAK_ASSERT(![firstPanel.terminalSessionIdentifiers containsObject:session]);
+    });
+
+    // Again, from the folder's window: nothing to do.
+    NSDictionary* again = context_test_query(environment, @"move_terminal_to_folder", @{ @"path": [folder stringByAppendingString:@"/"] });
+    OAK_ASSERT([again[@"status"] isEqual:@"already_there"]);
+    OAK_ASSERT([again[@"windowId"] isEqual:moved[@"windowId"]]);
+
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [[destination valueForKey:@"terminalPanelController"] stopTerminal];
+        [firstPanel stopTerminal];
+        [destination close];
+        [first close];
+        [document close];
+        [DocumentWindowController enableSessionSave];
+    });
+    [NSFileManager.defaultManager removeItemAtPath:folder error:nil];
+}
+
 void test_project_changes_unsaved_snapshot_and_navigation ()
 {
     NSString* directory = [@"/tmp/textmate-changes-buffer-" stringByAppendingString:NSUUID.UUID.UUIDString];

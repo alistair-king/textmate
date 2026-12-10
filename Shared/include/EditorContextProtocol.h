@@ -24,7 +24,7 @@ static_assert(2 * a2a_text_limit * 6 < message_limit);
 inline NSArray<NSString*>* tool_names() {
     static NSArray* names = @[ @"get_editor_context", @"list_open_documents", @"read_document", @"get_diagnostics",
         @"get_definition", @"find_references", @"get_document_symbols", @"search_workspace_symbols", @"get_hover",
-        @"navigate_editor", @"propose_document_edits", @"get_edit_proposal_status", @"get_editor_changes",
+        @"navigate_editor", @"move_terminal_to_folder", @"propose_document_edits", @"get_edit_proposal_status", @"get_editor_changes",
         @"a2a_opt_in", @"a2a_claim", @"a2a_reply", @"a2a_send_review", @"a2a_wait_review", @"a2a_get_task", @"a2a_cancel_task", @"a2a_list_reviewers" ];
     return names;
 }
@@ -35,7 +35,7 @@ inline bool is_position_query(NSString* method) {
     return [@[@"get_definition", @"find_references", @"get_hover"] containsObject:method];
 }
 inline bool is_mutating_tool(NSString* method) {
-    return [@[@"navigate_editor", @"propose_document_edits", @"a2a_opt_in",
+    return [@[@"navigate_editor", @"move_terminal_to_folder", @"propose_document_edits", @"a2a_opt_in",
         @"a2a_claim", @"a2a_reply", @"a2a_send_review", @"a2a_cancel_task"] containsObject:method];
 }
 inline double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -237,6 +237,13 @@ inline NSString* validate_arguments(NSString* method, NSDictionary* arguments) {
         if(arguments[@"endLine"] && ([arguments[@"endLine"] doubleValue] < [arguments[@"line"] doubleValue] ||
            ([arguments[@"endLine"] isEqual:arguments[@"line"]] && [arguments[@"endColumn"] doubleValue] < (arguments[@"column"] ? [arguments[@"column"] doubleValue] : 1)))) return @"The range end must not precede its start";
         if(arguments[@"focus"] && (![arguments[@"focus"] isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)arguments[@"focus"]) != CFBooleanGetTypeID())) return @"focus must be a boolean";
+        return nil;
+    }
+    if([method isEqual:@"move_terminal_to_folder"]) {
+        for(NSString* key in arguments)
+            if(![key isEqual:@"path"]) return @"Unknown argument";
+        if(!identifier(arguments[@"path"], path_limit) || [arguments[@"path"] rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound) return @"path is required and must be a nonempty string without NUL characters, within its length limit";
+        if(![arguments[@"path"] hasPrefix:@"/"]) return @"path must be an absolute local folder path";
         return nil;
     }
     if([method isEqual:@"get_diagnostics"]) {

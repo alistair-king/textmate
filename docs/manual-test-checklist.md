@@ -114,6 +114,10 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   the other window: that window comes to the front with the tab focused and
   the agent still running; asking it for the current file names the new
   window's document. Move a window's only tab: its panel empties.
+- [ ] **An agent moves itself.** In a Git project, ask `tm-claude` to create a
+  worktree, open it in TextMate and move itself there: a window opens on the
+  worktree, the agent's tab moves into it still running, and asking for the
+  current file now names a document in that window.
 - [ ] **Groups and placement.** Settings → Terminal Panel: open a group from
   View → Terminal Panel; change the placement: every window's panel moves.
 

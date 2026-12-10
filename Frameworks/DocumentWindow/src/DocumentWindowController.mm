@@ -148,6 +148,8 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 
 - (EditorContextSnapshot*)editorContextForMethod:(NSString*)method arguments:(NSDictionary*)arguments;
 - (EditorContextSnapshot*)editorNavigation:(NSDictionary*)arguments;
+- (EditorContextSnapshot*)editorMoveTerminal:(NSUUID*)session arguments:(NSDictionary*)arguments;
+- (void)moveTerminalSession:(NSUUID*)identifier toController:(DocumentWindowController*)destination;
 - (EditorContextSnapshot*)editorDocumentEdits:(NSString*)method arguments:(NSDictionary*)arguments;
 - (void)loadNavigationDocument:(OakDocument*)document arguments:(NSDictionary*)arguments deadline:(double)deadline canCommit:(BOOL(^)(void))canCommit completion:(void(^)(NSDictionary*))completion;
 + (void)scheduleSessionBackup:(id)sender;
@@ -370,6 +372,64 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	return candidate.length == root.length || [[candidate substringFromIndex:root.length] hasPrefix:@"/"];
 }
 
+// Moves one of this window's terminal sessions, live, to another window, which
+// comes to the front with it focused (Move Tab To ▸, move_terminal_to_folder).
+- (void)moveTerminalSession:(NSUUID*)identifier toController:(DocumentWindowController*)destination
+{
+	if(destination == self || ![self.terminalPanelController.terminalSessionIdentifiers containsObject:identifier])
+		return;
+	[destination.terminalPanelController takeTerminalSession:identifier fromPanel:self.terminalPanelController];
+	destination.terminalPanelController.panelVisible = YES;
+	[destination updateTerminalTheme];
+	if(destination.window.isMiniaturized)
+		[destination.window deminiaturize:nil];
+	[destination showWindow:nil];
+	[destination.terminalPanelController focusTerminal];
+	// As when the last tab is dragged away: a window kept only for this terminal closes.
+	if(self.terminalPanelController.terminalSessionIdentifiers.count == 0 && self.terminalPanelController.lastSessionClosedHandler)
+		self.terminalPanelController.lastSessionClosedHandler();
+}
+
+// move_terminal_to_folder: the folder's window is found or opened as `mate <folder>`
+// does, then the calling terminal moves there. The reply is made first: once moved,
+// the session is registered with the other window.
+- (EditorContextSnapshot*)editorMoveTerminal:(NSUUID*)session arguments:(NSDictionary*)arguments
+{
+    if(NSString* error = editor_context::validate_arguments(@"move_terminal_to_folder", arguments))
+        return [EditorContextSnapshot response:editor_context::failure(error, @"invalid_arguments")];
+    __weak DocumentWindowController* weakSelf = self;
+    NSUUID* owner = self.identifier;
+    return [EditorContextSnapshot action:^(double deadline, BOOL (^authorized)(void), void (^completion)(NSDictionary*)){
+        DocumentWindowController* controller = weakSelf;
+        if(!controller || ![controller.identifier isEqual:owner]) { completion(editor_context::failure(@"The editor window has closed.", @"window_closed")); return; }
+        if(![controller.terminalPanelController.terminalSessionIdentifiers containsObject:session]) { completion(editor_context::failure(@"This terminal is no longer in this window.", @"session_unavailable")); return; }
+        NSString* folder = to_ns(path::resolve(to_s(arguments[@"path"])));
+        BOOL isDirectory = NO;
+        if(![NSFileManager.defaultManager fileExistsAtPath:folder isDirectory:&isDirectory] || !isDirectory) { completion(editor_context::failure(@"path must name an existing local folder.", @"folder_unavailable")); return; }
+
+        DocumentWindowController* destination = nil;
+        if(![folder isEqualToString:controller.projectPath ?: controller.defaultProjectPath])
+        {
+            [OakDocumentController.sharedInstance showFileBrowserAtPath:folder];
+            for(DocumentWindowController* candidate in SortedControllers())
+            {
+                if([folder isEqualToString:candidate.projectPath ?: candidate.defaultProjectPath]) { destination = candidate; break; }
+            }
+            if(!destination) { completion(editor_context::failure(@"No window could be opened for the folder.", @"window_unavailable")); return; }
+        }
+        // A window holding only this terminal and an untitled document is reused for the folder itself.
+        DocumentWindowController* target = destination ?: controller;
+        NSDictionary* response = @{ @"status": !destination ? @"already_there" : (destination == controller ? @"opened_here" : @"moved"),
+            @"windowId": target.identifier.UUIDString, @"title": target.window.title ?: @"",
+            @"projectPath": folder, @"workingDirectory": @"unchanged; cd to projectPath for shell commands" };
+        if(target != controller)
+            [controller moveTerminalSession:session toController:target];
+        else
+            [controller.terminalPanelController setPanelVisible:YES];
+        completion(response);
+    }];
+}
+
 - (EditorContextSnapshot*)editorNavigation:(NSDictionary*)arguments
 {
     __weak DocumentWindowController* weakSelf = self;
@@ -528,6 +588,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		self.terminalPanelController.editTerminalGroupsHandler = ^{ [terminalOwner editTerminalGroups:nil]; };
 		self.terminalPanelController.contextEnvironmentProvider = ^(NSUUID* session){
             return [EditorContextService.sharedService environmentForSession:session provider:^EditorContextSnapshot*(NSString* method, NSDictionary* arguments){
+                if([method isEqual:@"move_terminal_to_folder"])
+                    return [terminalOwner editorMoveTerminal:session arguments:arguments];
                 return [terminalOwner editorContextForMethod:method arguments:arguments];
             } input:^(NSString* key, NSString* text){
                 [terminalOwner.terminalPanelController queueAgentPrompt:text key:key session:session];
@@ -573,25 +635,11 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			return windows;
 		};
 		self.terminalPanelController.moveSessionHandler = ^(NSUUID* identifier, NSWindow* window){
-			DocumentWindowController* source = terminalOwner;
-			DocumentWindowController* destination = nil;
 			for(DocumentWindowController* controller in SortedControllers())
 			{
-				if(controller.window == window && controller != source)
-					destination = controller;
+				if(controller.window == window)
+					return [terminalOwner moveTerminalSession:identifier toController:controller];
 			}
-			if(!source || !destination)
-				return;
-			[destination.terminalPanelController takeTerminalSession:identifier fromPanel:source.terminalPanelController];
-			destination.terminalPanelController.panelVisible = YES;
-			[destination updateTerminalTheme];
-			if(destination.window.isMiniaturized)
-				[destination.window deminiaturize:nil];
-			[destination showWindow:nil];
-			[destination.terminalPanelController focusTerminal];
-			// As when the last tab is dragged away: a window kept only for this terminal closes.
-			if(source.terminalPanelController.terminalSessionIdentifiers.count == 0 && source.terminalPanelController.lastSessionClosedHandler)
-				source.terminalPanelController.lastSessionClosedHandler();
 		};
 
 		OakAddAutoLayoutViewsToSuperview(@[ self.terminalPanelController.view ], self.window.contentView);
