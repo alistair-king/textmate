@@ -30,6 +30,7 @@
 #import <Preferences/TerminalPreferences.h>
 #import <document/OakDocument.h>
 #import <document/OakDocumentController.h>
+#import "ProjectRegistry.h"
 #import <bundles/query.h>
 #import <io/path.h>
 #import <regexp/glob.h>
@@ -131,7 +132,7 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				},
 				{ @"Open Recent Project…",    @selector(openFavorites:),            @"O"   },
 				{ @"New Project…",            @selector(newProject:)                       },
-				{ @"Import Project…",         @selector(importProject:)                    },
+				{ @"Add Project…",            @selector(addProject:)                       },
 				{ /* -------- */ },
 				{ @"Close",                   @selector(performClose:),             @"w"   },
 				{ @"Close Window",            @selector(performCloseWindow:),       @"W"   },
@@ -975,8 +976,35 @@ static KVDB* commandPaletteFrecencyDB ()
 	return result;
 }
 
+// One popup row for a worktree or folder.
+static OakCommandPaletteItem* ProjectItem (NSString* path, NSDictionary* metadata, NSString* currentWorkspace, NSSet* openPaths, NSArray* aliases)
+{
+	NSString* branch = metadata[@"branchLabel"];
+	NSString* title = branch.length ? [NSString stringWithFormat:@"%@ · %@", path.lastPathComponent, branch] : path.lastPathComponent;
+	OakCommandPaletteItem* item = [[OakCommandPaletteItem alloc]
+		initWithTitle:title
+		     subtitle:[path stringByAbbreviatingWithTildeInPath]
+		keyEquivalent:@""
+		     category:OakCommandPaletteCategoryRecentProject
+	     actionIdentifier:[NSString stringWithFormat:@"project:%@", path]];
+	item.icon = [NSWorkspace.sharedWorkspace iconForFile:path];
+	item.workspaceAliases = aliases ?: @[];
+	item.gitBranch = branch ?: @"";
+	NSString* repositoryPath = metadata[@"repositoryPath"];
+	item.searchText = [NSString stringWithFormat:@"%@ %@ %@ %@", path, branch ?: @"", repositoryPath ?: @"", metadata[@"repositoryName"] ?: @""];
+	NSMutableArray* flags = [NSMutableArray array];
+	if([path isEqual:currentWorkspace]) [flags addObject:@"Current"];
+	else if([openPaths containsObject:path]) [flags addObject:@"Open"];
+	if(metadata[@"locked"]) [flags addObject:@"Locked"];
+	item.statusText = [flags componentsJoinedByString:@" · "];
+	return item;
+}
+
+// Registered projects with the worktrees in their containers, then recent
+// folders: recent and open folders outside every registered project.
 - (NSArray<OakCommandPaletteItem*>*)projectItemsForPaths:(NSArray<NSString*>*)paths currentPath:(NSString*)currentPath worktrees:(NSDictionary<NSString*, NSDictionary*>*)worktrees
 {
+	ProjectRegistry* registry = ProjectRegistry.sharedRegistry;
 	NSMutableSet* openPaths = [NSMutableSet set];
 	NSString* currentWorkspace = currentPath ? CommandPaletteWorkspacePaths(@[currentPath], worktrees).firstObject : nil;
 	for(NSWindow* window in NSApp.windows)
@@ -985,55 +1013,97 @@ static KVDB* commandPaletteFrecencyDB ()
 		DocumentWindowController* controller = (id)window.delegate;
 		if(controller.projectPath) [openPaths addObjectsFromArray:CommandPaletteWorkspacePaths(@[controller.projectPath], worktrees)];
 	}
-	NSMutableOrderedSet* projects = [NSMutableOrderedSet orderedSetWithArray:paths];
-	if(currentPath)
-	{
-		[projects removeObject:currentPath];
-		[projects insertObject:currentPath atIndex:0];
-	}
-	[projects addObjectsFromArray:[openPaths.allObjects sortedArrayUsingSelector:@selector(localizedCompare:)]];
-	NSDictionary* currentWorktree = CommandPaletteWorktreeForPath(worktrees, currentPath);
-	[projects addObjectsFromArray:currentWorktree[@"relatedPaths"] ?: @[]];
-	NSArray* workspacePaths = CommandPaletteWorkspacePaths(projects.array, worktrees);
-	NSMutableDictionary<NSString*, NSMutableArray*>* aliases = [NSMutableDictionary dictionary];
-	for(NSString* projectPath in projects)
-	{
-		NSString* workspace = CommandPaletteWorkspacePaths(@[projectPath], worktrees).firstObject;
-		if(!aliases[workspace]) aliases[workspace] = [NSMutableArray array];
-		[aliases[workspace] addObject:[@"project:" stringByAppendingString:projectPath]];
-	}
+
 	NSMutableArray* result = [NSMutableArray array];
-	for(NSString* path in workspacePaths)
+	NSMutableArray* projectItems = [NSMutableArray array];
+	NSString* currentContainer = [registry containerOfPath:currentWorkspace];
+	for(NSDictionary* project in registry.projects)
 	{
-		NSDictionary* metadata = CommandPaletteWorktreeForPath(worktrees, path);
-		NSString* branch = metadata[@"branchLabel"];
-		NSString* title = branch.length ? [NSString stringWithFormat:@"%@ · %@", path.lastPathComponent, branch] : path.lastPathComponent;
-		OakCommandPaletteItem* item = [[OakCommandPaletteItem alloc]
-			initWithTitle:title
-			     subtitle:[path stringByAbbreviatingWithTildeInPath]
+		NSString* container = project[@"path"];
+		NSString* mainCheckout = CommandPaletteCanonicalPath(ProjectRegistryMainCheckout(container));
+		if(!mainCheckout)
+			continue;
+		// Only the main checkout and its siblings; until Git has been asked, the
+		// main checkout and any open worktree of the container.
+		NSMutableOrderedSet* members = [NSMutableOrderedSet orderedSetWithObject:mainCheckout];
+		NSMutableArray* others = [NSMutableArray array];
+		for(NSString* related in worktrees[mainCheckout][@"relatedPaths"])
+			if([related.stringByDeletingLastPathComponent isEqual:container]) [others addObject:related];
+		for(NSString* open in openPaths)
+			if([open.stringByDeletingLastPathComponent isEqual:container]) [others addObject:open];
+		[members addObjectsFromArray:[others sortedArrayUsingSelector:@selector(localizedStandardCompare:)]];
+
+		NSMutableArray* identifiers = [NSMutableArray array];
+		for(NSString* path in members) [identifiers addObject:[@"project:" stringByAppendingString:path]];
+		NSMutableArray* items = [NSMutableArray array];
+		OakCommandPaletteItem* heading = [[OakCommandPaletteItem alloc]
+			initWithTitle:project[@"name"]
+			     subtitle:[container stringByAbbreviatingWithTildeInPath]
 			keyEquivalent:@""
 			     category:OakCommandPaletteCategoryRecentProject
-		     actionIdentifier:[NSString stringWithFormat:@"project:%@", path]];
-		item.icon = [NSWorkspace.sharedWorkspace iconForFile:path];
-		item.workspaceAliases = aliases[path] ?: @[];
-		item.gitBranch = branch ?: @"";
-		NSString* repositoryPath = metadata[@"repositoryPath"];
-		if(repositoryPath)
+		     actionIdentifier:[@"projectgroup:" stringByAppendingString:container]];
+		heading.isProjectHeading = YES;
+		heading.searchText = [NSString stringWithFormat:@"%@ %@", project[@"name"], container];
+		[items addObject:heading];
+		for(NSString* path in members)
 		{
-			item.projectGroupIdentifier = repositoryPath;
-			item.canAddWorktree = CommandPaletteUsesWorktreeLayout(metadata);
-			item.projectGroupTitle = metadata[@"repositoryName"] ?: [repositoryPath.lastPathComponent isEqual:@".git"] ? repositoryPath.stringByDeletingLastPathComponent.lastPathComponent : repositoryPath.lastPathComponent;
-			item.projectGroupPath = [repositoryPath stringByAbbreviatingWithTildeInPath];
-			NSMutableArray* workspaceIdentifiers = [NSMutableArray array];
-			for(NSString* related in metadata[@"relatedPaths"]) [workspaceIdentifiers addObject:[@"project:" stringByAppendingString:related]];
-			item.projectWorkspaceIdentifiers = workspaceIdentifiers;
+			OakCommandPaletteItem* item = ProjectItem(path, CommandPaletteWorktreeForPath(worktrees, path), currentWorkspace, openPaths, nil);
+			item.projectGroupIdentifier = mainCheckout;
+			item.projectGroupTitle = project[@"name"];
+			item.projectGroupPath = [container stringByAbbreviatingWithTildeInPath];
+			item.projectWorkspaceIdentifiers = identifiers;
+			item.projectContainerPath = container;
+			item.canAddWorktree = YES;
+			item.canRemoveWorktree = ![path isEqual:mainCheckout];
+			item.searchText = [item.searchText stringByAppendingFormat:@" %@ %@", project[@"name"], container];
+			[items addObject:item];
 		}
-		item.searchText = [NSString stringWithFormat:@"%@ %@ %@ %@", path, branch ?: @"", repositoryPath ?: @"", metadata[@"repositoryName"] ?: @""];
-		NSMutableArray* flags = [NSMutableArray array];
-		if([path isEqual:currentWorkspace]) [flags addObject:@"Current"];
-		else if([openPaths containsObject:path]) [flags addObject:@"Open"];
-		if(metadata[@"locked"]) [flags addObject:@"Locked"];
-		item.statusText = [flags componentsJoinedByString:@" · "];
+		heading.projectGroupIdentifier = mainCheckout;
+		heading.projectGroupTitle = project[@"name"];
+		heading.projectGroupPath = [container stringByAbbreviatingWithTildeInPath];
+		heading.projectWorkspaceIdentifiers = identifiers;
+		heading.projectContainerPath = container;
+		heading.canAddWorktree = YES;
+		// The current project first.
+		if([container isEqual:currentContainer])
+			[projectItems insertObjects:items atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, items.count)]];
+		else
+			[projectItems addObjectsFromArray:items];
+	}
+	[result addObjectsFromArray:projectItems];
+
+	NSMutableOrderedSet* folders = [NSMutableOrderedSet orderedSetWithArray:paths];
+	if(currentPath)
+	{
+		[folders removeObject:currentPath];
+		[folders insertObject:currentPath atIndex:0];
+	}
+	[folders addObjectsFromArray:[openPaths.allObjects sortedArrayUsingSelector:@selector(localizedCompare:)]];
+	NSMutableDictionary<NSString*, NSMutableArray*>* aliases = [NSMutableDictionary dictionary];
+	for(NSString* folder in folders)
+	{
+		NSString* workspace = CommandPaletteWorkspacePaths(@[folder], worktrees).firstObject;
+		if(!aliases[workspace]) aliases[workspace] = [NSMutableArray array];
+		[aliases[workspace] addObject:[@"project:" stringByAppendingString:folder]];
+	}
+	for(NSString* path in CommandPaletteWorkspacePaths(folders.array, worktrees))
+	{
+		if([registry containerOfPath:path])
+			continue;
+		NSDictionary* metadata = CommandPaletteWorktreeForPath(worktrees, path);
+		OakCommandPaletteItem* item = ProjectItem(path, metadata, currentWorkspace, openPaths, aliases[path]);
+		item.isRecentFolder = YES;
+		if(NSString* repositoryPath = metadata[@"repositoryPath"])
+		{
+			// Grouped apart from a registered project of the same repository.
+			item.projectGroupIdentifier = [@"recent:" stringByAppendingString:repositoryPath];
+			item.projectGroupTitle = metadata[@"repositoryName"] ?: repositoryPath.lastPathComponent;
+			item.projectGroupPath = [repositoryPath stringByAbbreviatingWithTildeInPath];
+			NSMutableArray* identifiers = [NSMutableArray array];
+			for(NSString* related in metadata[@"relatedPaths"])
+				if(![registry containerOfPath:related]) [identifiers addObject:[@"project:" stringByAppendingString:related]];
+			item.projectWorkspaceIdentifiers = identifiers;
+		}
 		[result addObject:item];
 	}
 	return result;
@@ -1064,6 +1134,12 @@ static KVDB* commandPaletteFrecencyDB ()
 	DocumentWindowController* docController = [keyWindow.delegate isKindOfClass:[DocumentWindowController class]] ? (DocumentWindowController*)keyWindow.delegate : nil;
 	NSString* currentPath = CommandPaletteCanonicalPath(docController.projectPath);
 	NSArray* projectPaths = [self recentProjectPathsForCommandPalette];
+	// The first time, register recent projects already in the worktrees layout,
+	// except those hidden in the popup before projects were registered.
+	NSMutableSet* hiddenCheckouts = [NSMutableSet set];
+	for(NSString* identifier in [NSUserDefaults.standardUserDefaults stringArrayForKey:@"commandPaletteHiddenProjects"])
+		if([identifier hasPrefix:@"project:"]) [hiddenCheckouts addObject:[identifier substringFromIndex:8]];
+	[ProjectRegistry.sharedRegistry importOnceFromPaths:projectPaths excludingMainCheckouts:hiddenCheckouts];
 	NSArray<OakCommandPaletteItem*>* projectItems = [self projectItemsForPaths:projectPaths currentPath:currentPath worktrees:self.paletteWorktrees ?: @{}];
 	[items addObjectsFromArray:projectItems];
 	if(NSString* path = docController.selectedDocument.path)
@@ -1165,7 +1241,7 @@ static KVDB* commandPaletteFrecencyDB ()
 		}
 		case OakCommandPaletteCategoryRecentProject:
 		{
-			NSString* path = [item.actionIdentifier substringFromIndex:8]; // "project:"
+			NSString* path = item.isProjectHeading ? [self worktreeToOpenInProject:item.projectContainerPath] : [item.actionIdentifier substringFromIndex:8]; // "project:"
 			BOOL focused = NO;
 			for(NSWindow* window in [NSApp.orderedWindows arrayByAddingObjectsFromArray:NSApp.windows])
 			{
@@ -1257,15 +1333,61 @@ static KVDB* commandPaletteFrecencyDB ()
 	[self newProject:self];
 }
 
-- (void)commandPaletteRequestImportProject
+- (void)commandPaletteRequestAddProject
 {
-	[self importProject:self];
+	[self addProject:self];
+}
+
+- (void)commandPaletteRequestAddFolderAsProject:(OakCommandPaletteItem*)item
+{
+	if([item.actionIdentifier hasPrefix:@"project:"])
+		[self addProjectForFolder:[item.actionIdentifier substringFromIndex:8]];
 }
 
 - (void)commandPaletteRequestNewWorktree:(OakCommandPaletteItem*)item
 {
 	if(item.projectGroupIdentifier.length)
 		[self newWorktreeForRepository:item.projectGroupIdentifier projectName:item.projectGroupTitle];
+}
+
+- (void)commandPaletteRequestRenameProject:(OakCommandPaletteItem*)item
+{
+	if(!item.projectContainerPath.length)
+		return;
+	NSTextField* field = [NSTextField textFieldWithString:item.projectGroupTitle];
+	field.placeholderString = item.projectContainerPath.lastPathComponent;
+	[field.widthAnchor constraintEqualToConstant:280].active = YES;
+	field.frame = NSMakeRect(0, 0, 280, field.fittingSize.height);
+
+	NSAlert* alert = [NSAlert new];
+	alert.messageText     = [NSString stringWithFormat:@"Rename “%@”", item.projectGroupTitle];
+	alert.informativeText = [NSString stringWithFormat:@"The name shown for %@. Its folder keeps its name; leave this empty to use the folder’s.", item.projectContainerPath.stringByAbbreviatingWithTildeInPath];
+	alert.accessoryView   = field;
+	[alert addButtonWithTitle:@"Rename"];
+	[alert addButtonWithTitle:@"Cancel"];
+	[alert layout];
+	alert.window.initialFirstResponder = field;
+	if([alert runModal] == NSAlertFirstButtonReturn)
+		[ProjectRegistry.sharedRegistry renameContainer:item.projectContainerPath to:field.stringValue];
+}
+
+- (void)commandPaletteRequestRemoveWorktree:(OakCommandPaletteItem*)item
+{
+	if(item.canRemoveWorktree && [item.actionIdentifier hasPrefix:@"project:"])
+		[self removeWorktree:[item.actionIdentifier substringFromIndex:8] inProject:item.projectContainerPath];
+}
+
+- (void)commandPaletteRequestRemoveProject:(OakCommandPaletteItem*)item
+{
+	if(!item.projectContainerPath.length)
+		return;
+	NSAlert* alert = [NSAlert new];
+	alert.messageText     = [NSString stringWithFormat:@"Remove “%@” from Projects?", item.projectGroupTitle];
+	alert.informativeText = [NSString stringWithFormat:@"Only the list changes: %@ and its worktrees stay as they are. Add Project adds it again.", item.projectContainerPath.stringByAbbreviatingWithTildeInPath];
+	[alert addButtonWithTitle:@"Remove"];
+	[alert addButtonWithTitle:@"Cancel"];
+	if([alert runModal] == NSAlertFirstButtonReturn)
+		[ProjectRegistry.sharedRegistry removeContainer:item.projectContainerPath];
 }
 
 - (NSArray<OakCommandPaletteItem*>*)commandPaletteRequestItemsForMode:(NSInteger)mode

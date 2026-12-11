@@ -21,6 +21,12 @@ static NSString* Git(NSString* executable, NSString* directory, NSArray* argumen
 	return [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
+static NSString* RealPath(NSString* path)
+{
+	char buffer[PATH_MAX];
+	return realpath(path.fileSystemRepresentation, buffer) ? @(buffer) : path;
+}
+
 static NSArray* Contents(NSString* directory)
 {
 	return [[NSFileManager.defaultManager contentsOfDirectoryAtPath:directory error:nil] sortedArrayUsingSelector:@selector(compare:)];
@@ -76,6 +82,60 @@ int main(int argc, char const* argv[])
 		Check(ProjectCreationAddWorktree(main, @"bad..name", git, &error) == nil && error, @"Invalid branch names are rejected");
 		Check(ProjectCreationAddWorktree(main, @"-f", git, nil) == nil, @"Branch names cannot be options");
 
+		// Converting a plain clone: clone/ becomes clone/<branch>/, its worktrees
+		// (beside it, and nested inside it) still work, untracked files move too.
+		NSString* clone = [parent stringByAppendingPathComponent:@"conv"];
+		[fm createDirectoryAtPath:clone withIntermediateDirectories:YES attributes:nil error:nil];
+		Git(git, clone, @[@"init", @"-q", @"-b", @"main"]);
+		Git(git, clone, @[@"commit", @"-q", @"--allow-empty", @"-m", @"initial"]);
+		NSString* beside = [parent stringByAppendingPathComponent:@"conv-feature"];
+		Git(git, clone, @[@"worktree", @"add", @"-q", @"-b", @"feature", beside]);
+		Git(git, clone, @[@"worktree", @"add", @"-q", @"-b", @"nested", [clone stringByAppendingPathComponent:@".worktrees/nested"]]);
+		[@"keep" writeToFile:[clone stringByAppendingPathComponent:@"untracked.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+		error = nil;
+		NSString* converted = ProjectCreationConvertClone(clone, git, &error);
+		Check([converted isEqual:[RealPath(clone) stringByAppendingPathComponent:@"main"]], [@"Conversion: " stringByAppendingString:converted ?: error.localizedDescription]);
+		Check([Contents(clone) isEqual:@[ @"main" ]], @"The project folder holds only the checkout");
+		Check([fm fileExistsAtPath:[converted stringByAppendingPathComponent:@"untracked.txt"]], @"Untracked files move with the checkout");
+		Check([Git(git, converted, @[@"config", @"textmate.layout"]) isEqual:@"worktrees"], @"The layout is marked");
+		Check([Git(git, beside, @[@"rev-parse", @"--abbrev-ref", @"HEAD"]) isEqual:@"feature"], @"A worktree beside the clone still works");
+		Check([Git(git, beside, @[@"rev-parse", @"--path-format=absolute", @"--git-common-dir"]) isEqual:[converted stringByAppendingPathComponent:@".git"]], @"It points at the moved repository");
+		Check([Git(git, [converted stringByAppendingPathComponent:@".worktrees/nested"], @[@"rev-parse", @"--abbrev-ref", @"HEAD"]) isEqual:@"nested"], @"A worktree nested in the clone moves with it and still works");
+		Check([Git(git, converted, @[@"worktree", @"list", @"--porcelain"]) containsString:[@"worktree " stringByAppendingString:[converted stringByAppendingPathComponent:@".worktrees/nested"]]], @"Git knows the nested worktree's new place");
+
+		// A failure part-way (the config can't be written) undoes every step.
+		NSString* locked = [parent stringByAppendingPathComponent:@"locked"];
+		[fm createDirectoryAtPath:locked withIntermediateDirectories:YES attributes:nil error:nil];
+		Git(git, locked, @[@"init", @"-q", @"-b", @"main"]);
+		Git(git, locked, @[@"commit", @"-q", @"--allow-empty", @"-m", @"initial"]);
+		NSString* lockedFeature = [parent stringByAppendingPathComponent:@"locked-feature"];
+		Git(git, locked, @[@"worktree", @"add", @"-q", @"-b", @"feature", lockedFeature]);
+		[@"" writeToFile:[locked stringByAppendingPathComponent:@".git/config.lock"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
+		NSArray* before = Contents(parent);
+		error = nil;
+		Check(ProjectCreationConvertClone(locked, git, &error) == nil && error, @"A failing conversion reports it");
+		Check([Contents(parent) isEqual:before], @"Nothing is left behind");
+		Check([fm fileExistsAtPath:[locked stringByAppendingPathComponent:@".git/HEAD"]], @"The clone is back where it was");
+		Check([Git(git, lockedFeature, @[@"rev-parse", @"--path-format=absolute", @"--git-common-dir"]) isEqual:[RealPath(locked) stringByAppendingPathComponent:@".git"]], @"Its worktree points at it again");
+		[fm removeItemAtPath:[locked stringByAppendingPathComponent:@".git/config.lock"] error:nil];
+
+		// Refused: a linked worktree, a detached HEAD.
+		error = nil;
+		Check(ProjectCreationConvertClone(lockedFeature, git, &error) == nil && [error.localizedDescription containsString:@"main checkout"], @"A linked worktree is not converted");
+		Git(git, locked, @[@"checkout", @"-q", @"--detach"]);
+		error = nil;
+		Check(ProjectCreationConvertClone(locked, git, &error) == nil && [error.localizedDescription containsString:@"no branch"], @"A detached HEAD is refused");
+		Check([Contents(parent) isEqual:before], @"Refusals change nothing");
+
+		// Saved window state follows the move.
+		NSDictionary* state = @{ @"projectPath": clone, @"documents": @[ @{ @"path": [clone stringByAppendingPathComponent:@"a.txt"] }, @{ @"path": @"/elsewhere/b.txt" } ],
+			@"fileBrowserURL": [NSURL fileURLWithPath:[clone stringByAppendingPathComponent:@"src"] isDirectory:YES].absoluteString, @"sibling": [clone stringByAppendingString:@"-feature/x"] };
+		NSDictionary* rewritten = ProjectCreationRewritePaths(state, clone, converted);
+		Check([rewritten[@"projectPath"] isEqual:converted], @"The project path is rewritten");
+		Check([rewritten[@"documents"][0][@"path"] isEqual:[converted stringByAppendingPathComponent:@"a.txt"]] && [rewritten[@"documents"][1][@"path"] isEqual:@"/elsewhere/b.txt"], @"Document paths below it are rewritten, others kept");
+		Check([rewritten[@"fileBrowserURL"] isEqual:[NSURL fileURLWithPath:[converted stringByAppendingPathComponent:@"src"] isDirectory:YES].absoluteString], @"File URLs are rewritten");
+		Check([rewritten[@"sibling"] isEqual:state[@"sibling"]], @"A folder sharing the name's prefix is kept");
+
 		// Single checkout layout from git init.
 		NSString* plain = ProjectCreationCreate(parent, @"plain", ProjectCreationLayoutPlain, @"", git, &error);
 		Check([plain isEqual:[parent stringByAppendingPathComponent:@"plain"]], [@"Plain project is the repository: " stringByAppendingString:plain ?: error.localizedDescription]);
@@ -91,6 +151,25 @@ int main(int argc, char const* argv[])
 		error = nil;
 		Check(ProjectCreationCreate(parent, @"proj", ProjectCreationLayoutPlain, @"", git, &error) == nil && error, @"Existing projects are not overwritten");
 		Check([Contents(project) isEqual:(@[@"feature-x", @"topic", @"trunk"])], @"Existing project is untouched");
+
+		// Removing a worktree: refused with changes unless forced, and when
+		// locked; the branch is kept.
+		BOOL hasChanges = YES;
+		Check(ProjectCreationWorktreeHasChanges(topic, git, &hasChanges, &error) && !hasChanges, @"A fresh worktree has no changes");
+		[@"scratch" writeToFile:[topic stringByAppendingPathComponent:@"untracked.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+		Check(ProjectCreationWorktreeHasChanges(topic, git, &hasChanges, &error) && hasChanges, @"An untracked file counts as a change");
+		error = nil;
+		Check(!ProjectCreationRemoveWorktree(main, topic, NO, git, &error) && error && [fm fileExistsAtPath:topic], @"Git refuses to remove a worktree with changes");
+		Check(ProjectCreationRemoveWorktree(main, topic, YES, git, &error) && ![fm fileExistsAtPath:topic], [@"Forced removal: " stringByAppendingString:error.localizedDescription ?: @""]);
+		Check([Git(git, main, @[@"rev-parse", @"--abbrev-ref", @"topic"]) isEqual:@"topic"], @"The removed worktree's branch is kept");
+		Git(git, main, @[@"worktree", @"lock", feature]);
+		error = nil;
+		Check(!ProjectCreationRemoveWorktree(main, feature, YES, git, &error) && error && [fm fileExistsAtPath:feature], @"A locked worktree is not removed");
+		Git(git, main, @[@"worktree", @"unlock", feature]);
+		Check(ProjectCreationRemoveWorktree(main, feature, NO, git, &error) && ![fm fileExistsAtPath:feature], @"A clean worktree is removed");
+		error = nil;
+		Check(!ProjectCreationWorktreeHasChanges(feature, git, &hasChanges, &error) && error, @"A missing worktree's status is an error");
+
 		error = nil;
 		Check(ProjectCreationCreate(parent, @"broken", ProjectCreationLayoutWorktrees, [temporary stringByAppendingPathComponent:@"missing"], git, &error) == nil && error.localizedDescription.length, @"Failed clones report Git's error");
 		Check(![fm fileExistsAtPath:[parent stringByAppendingPathComponent:@"broken"]], @"Failed clones are cleaned up");

@@ -141,6 +141,14 @@ if(BUILD_TESTING)
     add_test(NAME command-palette-projects
       COMMAND command-palette-projects ${TEXTMATE_TEST_GIT_EXECUTABLE})
 
+    # The registered projects (container folders) behind the project palette.
+    add_executable(project-registry tests/project_registry.mm
+      src/ProjectRegistry.mm src/CommandPaletteProjects.mm ${CMAKE_SOURCE_DIR}/Frameworks/DocumentWindow/src/WorktreeProject.mm)
+    target_include_directories(project-registry PRIVATE $<TARGET_PROPERTY:DocumentWindow,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_link_libraries(project-registry PRIVATE "-framework Foundation")
+    add_test(NAME project-registry
+      COMMAND project-registry ${TEXTMATE_TEST_GIT_EXECUTABLE})
+
     # New Project / New Worktree / Import from the project palette.
     add_executable(project-creation tests/project_creation.mm
       src/ProjectCreation.mm src/CommandPaletteProjects.mm)

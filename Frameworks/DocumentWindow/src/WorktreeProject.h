@@ -6,3 +6,5 @@
 // anything else. Only reads files below .git, so it is cheap to call when a
 // window's project changes.
 NSString* WorktreeProjectName (NSString* checkout);
+// The container folder itself, e.g. ~/Development/textmate, under the same rules.
+NSString* WorktreeProjectContainer (NSString* checkout);

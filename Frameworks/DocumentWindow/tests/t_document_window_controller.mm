@@ -115,6 +115,57 @@ void test_opened_project_hides_terminal_panel ()
 	[NSFileManager.defaultManager removeItemAtPath:folder error:nil];
 }
 
+// A project folder removed while its window is open (as git worktree remove
+// does) gets a sheet; Keep Open leaves the window, and it isn't asked again.
+void test_removed_project_folder_shows_a_sheet ()
+{
+	char pattern[] = "/tmp/textmate-gone-XXXXXX";
+	OAK_ASSERT(mkdtemp(pattern) != nullptr);
+	NSString* folder = [@(pattern) stringByResolvingSymlinksInPath];
+	__block DocumentWindowController* opened = nil;
+	dispatch_sync(dispatch_get_main_queue(), ^{
+		[NSApplication sharedApplication];
+		[DocumentWindowController disableSessionSave];
+		[OakDocumentController.sharedInstance showFileBrowserAtPath:folder];
+		for(NSWindow* window in NSApp.windows)
+		{
+			DocumentWindowController* controller = (DocumentWindowController*)window.delegate;
+			if([controller isKindOfClass:DocumentWindowController.class] && [controller.defaultProjectPath.lastPathComponent isEqualToString:folder.lastPathComponent])
+				opened = controller;
+		}
+		OAK_ASSERT(opened != nil);
+		OAK_ASSERT(opened.window.attachedSheet == nil);
+	});
+	// The project path is set once the window's document has loaded.
+	__block NSString* projectPath = nil;
+	for(int i = 0; i < 50 && !projectPath; ++i)
+	{
+		dispatch_sync(dispatch_get_main_queue(), ^{ projectPath = opened.projectPath; });
+		if(!projectPath) usleep(100000);
+	}
+	OAK_ASSERT([projectPath.lastPathComponent isEqualToString:folder.lastPathComponent]); // /tmp is /private/tmp
+
+	OAK_ASSERT([NSFileManager.defaultManager removeItemAtPath:folder error:nil]);
+	__block NSWindow* sheet = nil;
+	for(int i = 0; i < 50 && !sheet; ++i)
+	{
+		usleep(100000);
+		dispatch_sync(dispatch_get_main_queue(), ^{ sheet = opened.window.attachedSheet; });
+	}
+	OAK_ASSERT(sheet != nil);
+
+	dispatch_sync(dispatch_get_main_queue(), ^{
+		[opened.window endSheet:sheet returnCode:NSAlertSecondButtonReturn]; // Keep Open
+	});
+	usleep(300000);
+	dispatch_sync(dispatch_get_main_queue(), ^{
+		OAK_ASSERT(opened.window.isVisible);
+		OAK_ASSERT(opened.window.attachedSheet == nil);
+		[opened close];
+		[DocumentWindowController enableSessionSave];
+	});
+}
+
 // Terminal groups: from the menu, a group's tabs open after any existing
 // ones; on a first start, the default group opens instead of one shell, and a
 // default whose group is gone falls back to one shell.

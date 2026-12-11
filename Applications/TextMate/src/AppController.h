@@ -48,7 +48,10 @@
 
 @interface AppController (Projects)
 - (IBAction)newProject:(id)sender;
-- (IBAction)importProject:(id)sender;
+- (IBAction)addProject:(id)sender;
+- (void)addProjectForFolder:(NSString*)folder;
+- (NSString*)worktreeToOpenInProject:(NSString*)container;
+- (void)removeWorktree:(NSString*)worktree inProject:(NSString*)container;
 - (void)newWorktreeForRepository:(NSString*)repositoryPath projectName:(NSString*)projectName;
 @end
 

@@ -7,6 +7,10 @@ import AppKit
 	func commandPaletteSearchDocument(_ query: String) -> [OakCommandPaletteItem]
 	// Project actions; the palette is dismissed before these are sent.
 	func commandPaletteRequestNewProject()
-	func commandPaletteRequestImportProject()
+	func commandPaletteRequestAddProject()
+	func commandPaletteRequestAddFolderAsProject(_ item: OakCommandPaletteItem)
 	func commandPaletteRequestNewWorktree(_ item: OakCommandPaletteItem)
+	func commandPaletteRequestRenameProject(_ item: OakCommandPaletteItem)
+	func commandPaletteRequestRemoveProject(_ item: OakCommandPaletteItem)
+	func commandPaletteRequestRemoveWorktree(_ item: OakCommandPaletteItem)
 }

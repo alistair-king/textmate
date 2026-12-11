@@ -1,58 +1,119 @@
 # Projects popup
 
-Press **Cmd+Shift+P** to browse recent projects and the current repository's Git
-worktrees. Each Git project shows its folder name and current branch. Detached
-checkouts show a short commit ID. The second line shows the directory, and row
-indicators identify the **Current**, already **Open**, and **Locked** workspaces.
+Press **Cmd+Shift+P** to open the projects popup. It lists your **projects**
+first, then your **Recent Folders**.
 
-A Git project with one checkout uses a single compact row showing its directory,
-branch (or detached commit), and status indicators, without a separate project
-heading. Projects with multiple known worktrees retain the grouped layout below.
-Searching for one branch does not collapse a multi-worktree project.
+## Projects
 
-Workspaces belonging to the same repository appear together under a project
-heading, with the main checkout's name and path and a workspace count. Indented
-rows, branch icons, and a shared vertical guide show their relationship. Separate
-repositories with the same folder name remain separate groups. Arrow keys move
-between workspaces, skipping the headings.
+A project is a folder named after it that holds the main branch's checkout and
+each worktree beside it, every one in a folder of its own:
 
-Type a project name, branch name, or directory fragment to filter the list.
-Matching workspaces stay grouped; headings show how many workspaces match when
-the search hides others. The shared project directory is searchable too.
-Existing command-palette prefixes such as `>` and `@` still select their normal
-modes. Select a project to focus its existing window or open the checkout using
-TextMate's normal project session restoration. Selecting a different worktree
-does not change branches in your current checkout.
+```text
+~/Development/textmate/          ← the project
+├── develop/                     ← main checkout (holds .git)
+├── feature-x/                   ← worktree
+└── fix-y/                       ← worktree
+```
 
-The list includes open projects and related worktrees even if they are absent
-from Recent Projects. Non-Git projects continue to work. Git discovery excludes
-bare repositories and missing/stale linked checkouts. Projects opened at a
-subdirectory inherit the enclosing worktree's branch.
+The list of projects is fixed: a folder becomes a project only when you make it
+one, so opening other folders doesn't add to it. **New Project…** (with
+Worktrees) registers the project it creates. **File → Add Project…** (also in
+the popup's **…** menu, and as **Add as Project…** on a recent folder) registers
+an existing one: choose the project's folder, or any folder inside one of its
+worktrees if the project is already marked. A folder holding several
+repositories and a folder without Git are refused. Adding a project
+whose main checkout isn't marked yet sets `textmate.layout = worktrees` in its
+local Git config, as New Project does, so window titles show the project's name.
+The first time the popup opens, recent projects already laid out this way are
+registered: those whose main checkout is marked, or whose folder is named after
+the repository's `origin`.
 
-Saved subdirectories of a Git checkout are folded into one workspace entry at
-the checkout root. Selecting it focuses an existing window for that checkout,
-including a window opened at a subdirectory. Independent nested Git repositories
-remain separate workspaces.
+Each project has a row of its own with its name, folder and worktree count, and
+its worktrees below it: the main checkout first, then the others by name.
+Choosing the project's row opens the worktree you're most likely to want: one
+already in a window (the frontmost), otherwise the one used most recently,
+otherwise the main checkout. Each row shows the
+worktree's folder and the branch Git reports as checked out there (a detached
+checkout shows a short commit ID), with **Current**, **Open** and **Locked**
+markers. Only the main checkout and the folders beside it belong to a project; a
+worktree made elsewhere (for example by an agent, under `.claude/worktrees/`)
+is listed under Recent Folders if you open it. The project you're working in is
+listed first; the others follow by name. A project whose folder is missing, for
+example on a disk that isn't mounted, is left out until the folder is back.
 
-Right-click a workspace for **Hide Workspace** or **Hide Project**. The first
-hides that checkout; the second hides every workspace belonging to its project,
-including worktrees discovered later. Right-clicking a project heading also
-offers **Hide Project**. The **…** visibility menu beside the search field offers
+Right-click a project or one of its worktrees for:
+
+- **New Worktree…**: a branch checked out in a new folder beside the main
+  checkout, named after the branch. An existing local or `origin` branch is
+  used; otherwise the branch starts at the main checkout's current commit.
+- **Remove Worktree…** (any worktree but the main checkout): deletes its folder
+  with `git worktree remove`; its branch is kept. It's refused while a document
+  from the worktree has unsaved changes in any window, and Git refuses a locked
+  worktree. The confirmation says when the worktree has uncommitted changes or
+  untracked files (they are lost) and when its windows will close (ending any
+  terminals in them).
+- **Rename Project…**: the name shown in the popup. The folder keeps its name;
+  an empty name uses the folder's again.
+- **Remove Project**: takes the project off the list. Its folders and worktrees
+  are not touched; Add Project adds it again.
+
+The **…** menu beside the search field offers New Project…, Add Project…, and
 the same actions for the selected row.
 
-To restore entries, choose **Show Hidden Workspaces** in the visibility menu.
-Hidden rows have an eye-slash marker; right-click one and choose **Show Workspace**
-or **Show Project**. **Restore All Hidden Entries** clears all hide preferences.
-Hiding is saved across app restarts and affects only this popup. It does not
-close windows, change project history, modify Git, or delete directories.
+### Converting a plain clone
 
-Cached information appears immediately. Git metadata refreshes in the background
-each time the popup opens, preserving the search text and selected workspace.
+Add Project… on a plain clone (the repository is the folder itself, as
+`git clone` makes it) offers to convert it: `~/src/foo/` becomes the project
+folder and the checkout moves into `~/src/foo/<branch>/`, named after its
+current branch. Its existing worktrees are repaired so they keep working,
+including any inside it, which move with it; uncommitted changes and untracked
+files move too, and nothing is committed. The layout is marked, the project
+registered, saved window state for the folder follows it, and the checkout
+opens.
+
+It's refused while a TextMate window has the folder or a file in it open, for
+a detached HEAD (check out a branch first), and for the main checkout of a
+project that already has worktrees beside it (add its folder instead). Close
+terminals and other apps working in the folder first: their working directory
+moves with it. If a step fails, the earlier steps are undone and the clone is
+left as it was.
+
+## Recent Folders
+
+Recent Folders are the other folders you have opened, and those open in a
+window, most recent first, under their own heading after the projects. Right-click
+one for **Add as Project…**.
+Repositories with several worktrees are grouped as they are among the projects.
+Saved subfolders of a Git checkout are folded into one entry at the checkout's
+root; independent nested repositories remain separate.
+
+## Searching and opening
+
+Type a project name, branch name, or folder fragment to filter the list.
+Matching worktrees stay under their project's row, which then shows how many of
+its worktrees match; projects still come before recent folders.
+Existing command-palette prefixes such as `>` and `@` still select their normal
+modes. Arrow keys move between rows, including projects' rows; the Recent Folders
+heading is skipped. Select a row to
+bring its window forward or open the folder with TextMate's normal project
+session restoration. Opening another worktree doesn't change the branch of the
+one you're in.
+
+## Git information
+
+Cached information appears immediately; Git information is refreshed in the
+background each time the popup opens, keeping the search text and selection.
 Branch changes made outside TextMate appear on the next refresh. Worktree
-directories are resolved to canonical paths so symbolic links do not create
-duplicate entries. Git queries have a two-second timeout per repository and do
-not modify files or the index.
+folders are resolved to canonical paths, so symbolic links don't create
+duplicate entries. Each repository is asked with a two-second timeout, and
+discovery doesn't change files or the index.
 
-The popup is implemented natively. Commands for creating, opening, listing, and
-removing worktrees are provided separately by the Git bundle in the
-`git-tmbundle` repository.
+Projects are kept in `~/Library/Application Support/TextMate/Projects.plist`.
+Each window's open tabs and layout are still saved per folder, as before.
+
+## When a folder disappears
+
+If a window's folder is removed or moved while the window is open, for example
+by `git worktree remove` in a terminal, the window shows a sheet saying so:
+**Close Window** closes it (asking about unsaved changes as usual), **Keep
+Open** leaves it, with its documents, and doesn't ask again.
