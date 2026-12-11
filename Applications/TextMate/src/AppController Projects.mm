@@ -1,8 +1,13 @@
 #import "AppController.h"
 #import "CommandPaletteProjects.h"
 #import "ProjectCreation.h"
+#import "ProjectRegistry.h"
+#import <DocumentWindow/WorktreeProject.h>
 #import <OakAppKit/OakUIConstructionFunctions.h>
 #import <scm/drivers/api.h>
+#import <DocumentWindow/DocumentWindowController.h>
+#import <kvdb/kvdb.h>
+#import <document/OakDocument.h>
 
 static NSString* const kUserDefaultsNewProjectParentKey = @"newProjectParentFolder";
 static NSString* const kUserDefaultsNewProjectLayoutKey = @"newProjectLayout";
@@ -22,9 +27,35 @@ static void ShowError (NSString* message, NSString* detail)
 	[alert runModal];
 }
 
+// Saved window state (RecentProjects.db, keyed by folder) for folders at or
+// below oldPath moves to newPath, paths inside it included.
+static void MoveSavedWindowState (NSString* oldPath, NSString* newPath)
+{
+	NSString* appSupport = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"TextMate"];
+	KVDB* db = [KVDB sharedDBUsingFile:@"RecentProjects.db" inDirectory:appSupport];
+	for(NSDictionary* pair in db.allObjects)
+	{
+		NSString* key = pair[@"key"];
+		if(![key isKindOfClass:NSString.class])
+			continue;
+		NSString* canonical = CommandPaletteCanonicalPath(key);
+		if(![canonical isEqual:oldPath] && ![canonical hasPrefix:[oldPath stringByAppendingString:@"/"]])
+			continue;
+		[db removeValueForKey:key];
+		[db setValue:ProjectCreationRewritePaths(pair[@"value"], oldPath, newPath) forKey:[newPath stringByAppendingString:[canonical substringFromIndex:oldPath.length]]];
+	}
+}
+
+// A checkout in the worktrees layout makes its container a registered project.
+static void RegisterContainerOf (NSString* checkout)
+{
+	if(NSString* container = WorktreeProjectContainer(checkout))
+		[ProjectRegistry.sharedRegistry addContainer:container];
+}
+
 // Runs work on a worker thread behind a small progress window, then opens the
 // returned folder as a project or reports the failure.
-static void RunProjectTask (NSString* progressText, NSString* failureText, NSString* (^work)(NSError**))
+static void RunProjectTask (NSString* progressText, NSString* failureText, NSString* (^work)(NSError**), void (^succeeded)(NSString*) = nil)
 {
 	NSProgressIndicator* spinner = [NSProgressIndicator new];
 	spinner.style = NSProgressIndicatorStyleSpinning;
@@ -50,7 +81,12 @@ static void RunProjectTask (NSString* progressText, NSString* failureText, NSStr
 			[spinner stopAnimation:nil];
 			[panel close];
 			if(path)
+			{
+				if(succeeded)
+					succeeded(path);
+				RegisterContainerOf(path);
 				OakOpenDocuments(@[ path ]);
+			}
 			else
 				ShowError(failureText, error.localizedDescription);
 		});
@@ -204,15 +240,174 @@ static NSView* CreateForm (NSArray<NSArray<NSView*>*>* rows)
 	});
 }
 
-- (IBAction)importProject:(id)sender
+// The worktree to open for a project chosen as a whole: one with a window
+// (the frontmost), else the most recently used, else the main checkout.
+- (NSString*)worktreeToOpenInProject:(NSString*)container
+{
+	NSString* prefix = [container stringByAppendingString:@"/"];
+	for(NSWindow* window in NSApp.orderedWindows)
+	{
+		if(![window.delegate isKindOfClass:DocumentWindowController.class]) continue;
+		NSString* path = CommandPaletteCanonicalPath([(DocumentWindowController*)window.delegate projectPath]);
+		if([path hasPrefix:prefix])
+			return [container stringByAppendingPathComponent:[path substringFromIndex:prefix.length].pathComponents.firstObject];
+	}
+	NSString* appSupport = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"TextMate"];
+	NSMutableDictionary* lastUsed = [NSMutableDictionary dictionary];
+	for(NSDictionary* pair in [KVDB sharedDBUsingFile:@"RecentProjects.db" inDirectory:appSupport].allObjects)
+	{
+		NSDate* date = pair[@"value"][@"lastRecentlyUsed"];
+		if([pair[@"key"] isKindOfClass:NSString.class] && [date isKindOfClass:NSDate.class])
+			lastUsed[pair[@"key"]] = date;
+	}
+	return ProjectRegistryLastUsedWorktree(container, lastUsed);
+}
+
+- (IBAction)addProject:(id)sender
 {
 	NSOpenPanel* panel = NSOpenPanel.openPanel;
 	panel.canChooseFiles       = NO;
 	panel.canChooseDirectories = YES;
-	panel.prompt               = @"Import";
-	panel.message              = @"Choose a project folder. For a folder of worktrees, its main checkout is opened.";
+	panel.prompt               = @"Add";
+	panel.message              = @"Choose a project folder: the folder holding the main checkout and its worktrees.";
 	if([panel runModal] == NSModalResponseOK)
-		OakOpenDocuments(@[ ProjectCreationImportPath(panel.URL.path) ]);
+		[self addProjectForFolder:panel.URL.path];
+}
+
+// Registers the project the folder stands for (marking its layout in Git's
+// config if neither the marker nor its name says so) and opens its last-used worktree.
+- (void)addProjectForFolder:(NSString*)folder
+{
+	NSString* problem;
+	NSString* plainClone;
+	NSString* container = ProjectRegistryContainerForFolder(folder, &problem, &plainClone);
+	if(!container && plainClone)
+		return [self convertCloneToProject:plainClone];
+	if(!container)
+		return ShowError(@"The folder can't be added as a project.", problem);
+
+	NSString* mainCheckout = ProjectRegistryMainCheckout(container);
+	if(!WorktreeProjectContainer(mainCheckout))
+	{
+		NSString* git = GitExecutable();
+		NSError* error;
+		if(!git)
+			return ShowError(@"Git was not found.", @"Install Git or set TM_GIT to its location.");
+		if(!ProjectCreationMarkLayout(mainCheckout, git, &error))
+			return ShowError(@"The folder can't be added as a project.", error.localizedDescription);
+	}
+	[ProjectRegistry.sharedRegistry addContainer:container];
+	OakOpenDocuments(@[ [self worktreeToOpenInProject:container] ]);
+}
+
+// Offers to convert a plain clone into the worktrees layout and add it:
+// clone/ becomes the project folder, the checkout clone/<branch>/. Refused
+// while a window has the folder open; saved window state follows the move.
+- (void)convertCloneToProject:(NSString*)clone
+{
+	NSString* git = GitExecutable();
+	if(!git)
+		return ShowError(@"Git was not found.", @"Install Git or set TM_GIT to its location.");
+	clone = CommandPaletteCanonicalPath(clone);
+	NSString* name = clone.lastPathComponent;
+	NSString* prefix = [clone stringByAppendingString:@"/"];
+	for(NSWindow* window in NSApp.windows)
+	{
+		if(![window.delegate isKindOfClass:DocumentWindowController.class]) continue;
+		DocumentWindowController* controller = (DocumentWindowController*)window.delegate;
+		NSMutableArray* paths = [NSMutableArray arrayWithObject:CommandPaletteCanonicalPath(controller.projectPath) ?: @""];
+		for(OakDocument* document in controller.documents)
+			if(document.path) [paths addObject:CommandPaletteCanonicalPath(document.path)];
+		for(NSString* path in paths)
+		{
+			if([path isEqual:clone] || [path hasPrefix:prefix])
+				return ShowError([NSString stringWithFormat:@"“%@” is open in TextMate.", name], [NSString stringWithFormat:@"Close the windows using %@ (“%@”), then add it again.", clone.stringByAbbreviatingWithTildeInPath, window.title]);
+		}
+	}
+
+	NSAlert* alert = [NSAlert new];
+	alert.messageText     = [NSString stringWithFormat:@"Convert “%@” into a project?", name];
+	alert.informativeText = [NSString stringWithFormat:@"%@ is a plain clone. TextMate moves its checkout into a folder inside it named after its branch, so %@ becomes the project folder with room for worktrees beside the checkout, and repairs its existing worktrees. Nothing is committed, and uncommitted work moves with it.\n\nFirst close terminals and other apps working in it: their working directory moves too.", clone.stringByAbbreviatingWithTildeInPath, name];
+	[alert addButtonWithTitle:@"Convert"];
+	[alert addButtonWithTitle:@"Cancel"];
+	if([alert runModal] != NSAlertFirstButtonReturn)
+		return;
+
+	RunProjectTask([NSString stringWithFormat:@"Converting “%@”…", name], [NSString stringWithFormat:@"“%@” could not be converted.", name], ^NSString*(NSError** error){
+		return ProjectCreationConvertClone(clone, git, error);
+	}, ^(NSString* checkout){
+		MoveSavedWindowState(clone, CommandPaletteCanonicalPath(checkout));
+	});
+}
+
+// Deletes a linked worktree's folder (git worktree remove; its branch stays)
+// after checks: never the main checkout, never with unsaved changes in a
+// window; uncommitted changes and open windows are named in the confirmation.
+- (void)removeWorktree:(NSString*)worktree inProject:(NSString*)container
+{
+	NSString* git = GitExecutable();
+	if(!git)
+		return ShowError(@"Git was not found.", @"Install Git or set TM_GIT to its location.");
+	worktree = CommandPaletteCanonicalPath(worktree);
+	NSString* name = worktree.lastPathComponent;
+	NSString* mainCheckout = CommandPaletteCanonicalPath(ProjectRegistryMainCheckout(container));
+	if(!mainCheckout || [worktree isEqual:mainCheckout])
+		return ShowError(@"The main checkout can't be removed.", @"The project's other worktrees depend on it.");
+
+	NSString* prefix = [worktree stringByAppendingString:@"/"];
+	BOOL (^inWorktree)(NSString*) = ^BOOL(NSString* path){
+		path = CommandPaletteCanonicalPath(path);
+		return path && ([path isEqual:worktree] || [path hasPrefix:prefix]);
+	};
+	NSMutableArray<DocumentWindowController*>* windows = [NSMutableArray array];
+	for(NSWindow* window in NSApp.windows)
+	{
+		if(![window.delegate isKindOfClass:DocumentWindowController.class]) continue;
+		DocumentWindowController* controller = (DocumentWindowController*)window.delegate;
+		for(OakDocument* document in controller.documents)
+		{
+			if(document.isDocumentEdited && inWorktree(document.path))
+				return ShowError([NSString stringWithFormat:@"“%@” has unsaved changes.", name], [NSString stringWithFormat:@"%@ is open with unsaved changes. Save or close it first.", document.displayName]);
+		}
+		if(inWorktree(controller.projectPath))
+			[windows addObject:controller];
+	}
+
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		BOOL hasChanges = NO;
+		NSError* error = nil;
+		BOOL known = ProjectCreationWorktreeHasChanges(worktree, git, &hasChanges, &error);
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if(!known)
+				return ShowError([NSString stringWithFormat:@"“%@” can't be removed.", name], error.localizedDescription);
+
+			NSMutableArray* details = [NSMutableArray arrayWithObject:[NSString stringWithFormat:@"%@ will be deleted. Its branch is kept.", worktree.stringByAbbreviatingWithTildeInPath]];
+			if(hasChanges)
+				[details addObject:@"It has uncommitted changes or untracked files, which will be lost."];
+			if(windows.count)
+				[details addObject:windows.count == 1 ? @"Its window will close, ending any terminals in it." : [NSString stringWithFormat:@"Its %lu windows will close, ending any terminals in them.", windows.count]];
+
+			NSAlert* alert = [NSAlert new];
+			alert.alertStyle      = hasChanges ? NSAlertStyleCritical : NSAlertStyleWarning;
+			alert.messageText     = [NSString stringWithFormat:@"Remove the worktree “%@”?", name];
+			alert.informativeText = [details componentsJoinedByString:@" "];
+			[alert addButtonWithTitle:@"Remove"].hasDestructiveAction = YES;
+			[alert addButtonWithTitle:@"Cancel"];
+			if([alert runModal] != NSAlertFirstButtonReturn)
+				return;
+
+			for(DocumentWindowController* controller in windows)
+				[controller close];
+			dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+				NSError* error = nil;
+				BOOL removed = ProjectCreationRemoveWorktree(mainCheckout, worktree, hasChanges, git, &error);
+				dispatch_async(dispatch_get_main_queue(), ^{
+					if(!removed)
+						ShowError([NSString stringWithFormat:@"“%@” could not be removed.", name], error.localizedDescription);
+				});
+			});
+		});
+	});
 }
 
 - (void)newWorktreeForRepository:(NSString*)repositoryPath projectName:(NSString*)projectName

@@ -71,6 +71,37 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   (e.g. `.worktrees/feature`), edit a file in the worktree in TextMate: the
   comparison refreshes.
 
+## Projects popup
+
+- [ ] **Projects, then Recent Folders.** Press ⌘⇧P: your projects (folders
+  holding a main checkout and its worktrees) are listed with their worktrees,
+  then Recent Folders. Open some other folder and press ⌘⇧P again: it is under
+  Recent Folders only.
+- [ ] **Rename and remove.** Right-click a project's worktree: Rename Project…
+  changes its heading only; Remove Project takes it off the list and leaves its
+  folders; File → Add Project… on its folder adds it back.
+- [ ] **Add Project.** Add Project… on a folder of several repositories, and
+  on a plain clone: each is refused with a reason. On a recent folder that
+  holds a main checkout: it moves up into the projects.
+- [ ] **Remove Worktree.** Right-click a project's worktree: the main
+  checkout has no Remove Worktree…. With an unsaved document from the
+  worktree, it's refused. With an untracked file, the confirmation warns it
+  is lost; Remove deletes the folder, closes its window, and `git branch`
+  still lists the branch.
+- [ ] **A folder disappears.** In a terminal, `git worktree remove` a
+  worktree that has a window: that window shows "… is gone"; Keep Open leaves
+  it, Close Window closes it.
+- [ ] **Convert a plain clone.** `git clone` a small repository into
+  `~/src/demo`, add a worktree beside it (`git worktree add ../demo-x`),
+  leave an untracked file, then Add Project… on `~/src/demo` and choose
+  Convert: `~/src/demo/<branch>/` opens with the untracked file, `git status`
+  works there and in `~/src/demo-x`, and the project is listed. With a
+  window open on it, Convert is refused.
+- [ ] **Choosing a project.** Select a project's own row: its open worktree's
+  window comes forward; with none open, its last-used worktree opens.
+- [ ] **New Project.** New Project… with Worktrees: the new project is listed
+  at once.
+
 ## History
 
 - [ ] **Menu item.** In a project in a Git repository, **Window → Repository
