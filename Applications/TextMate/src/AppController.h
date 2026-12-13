@@ -32,7 +32,6 @@
 - (IBAction)openDocumentAndActivate:(id)sender;
 
 - (IBAction)runPageLayout:(id)sender;
-- (IBAction)openFavorites:(id)sender;
 // The projects panel, shown at launch without arguments and when reactivated
 // without windows. It does not need a document window.
 - (void)showProjectsPanel;
