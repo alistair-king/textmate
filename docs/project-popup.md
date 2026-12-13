@@ -16,6 +16,12 @@ rows, branch icons, and a shared vertical guide show their relationship. Separat
 repositories with the same folder name remain separate groups. Arrow keys move
 between workspaces, skipping the headings.
 
+With a window open, the popup is attached to it and closes when you click
+elsewhere. With no windows open (at launch, or after closing the last one) it
+stands alone and stays up when you click elsewhere or switch apps; Escape or a
+choice closes it, and so does a window opening or coming forward (for example
+a file opened from the Finder).
+
 Type a project name, branch name, or directory fragment to filter the list.
 Matching workspaces stay grouped; headings show how many workspaces match when
 the search hides others. The shared project directory is searchable too.

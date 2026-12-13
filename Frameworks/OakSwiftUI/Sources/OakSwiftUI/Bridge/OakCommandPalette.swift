@@ -87,6 +87,19 @@ private class KeyablePanel: NSPanel {
 
 		self.viewModel = vm
 
+		// Standing alone, focus changes don't close the palette, so it closes
+		// when a window opens or comes forward (even while it isn't key itself).
+		if parentWindow == nil {
+			NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
+				.sink { [weak self] notification in
+					MainActor.assumeIsolated {
+						guard let self, let window = notification.object as? NSWindow, window !== self.panel, window.canBecomeMain else { return }
+						self.dismiss()
+					}
+				}
+				.store(in: &cancellables)
+		}
+
 		let rootView = CommandPaletteView(viewModel: vm)
 			.environmentObject(theme)
 
@@ -170,9 +183,12 @@ private class KeyablePanel: NSPanel {
 
 	// MARK: - NSWindowDelegate
 
+	// Attached to a window, the palette closes when it loses focus. Standing
+	// alone (no windows open) it stays until Escape, a choice, or a window
+	// becoming key (observed in show).
 	nonisolated public func windowDidResignKey(_ notification: Notification) {
 		Task { @MainActor in
-			self.dismiss()
+			if self.parentWindow != nil { self.dismiss() }
 		}
 	}
 }

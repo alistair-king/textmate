@@ -121,6 +121,16 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
 - [ ] **Groups and placement.** Settings → Terminal Panel: open a group from
   View → Terminal Panel; change the placement: every window's panel moves.
 
+## Projects popup
+
+- [ ] **Stays up without windows.** Close every window: the popup appears.
+  Click the desktop, switch to another app and back: it is still there.
+  Escape closes it.
+- [ ] **A window opens under it.** With no windows and the popup up, switch
+  to the Finder and open a text file with TextMate: the popup closes.
+- [ ] **Closes with a window.** With a window open, ⌘⇧P then click the
+  window: the popup closes.
+
 ## Find and the file browser
 
 - [ ] **Where menu.** In Find in Folder, open the Where menu on a large folder
