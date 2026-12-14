@@ -238,8 +238,6 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 		actionsView.reloadButton.target    = self;
 		actionsView.reloadButton.action    = @selector(reload:);
 		actionsView.searchButton.action    = @selector(orderFrontFindPanelForFileBrowser:);
-		actionsView.favoritesButton.target = self;
-		actionsView.favoritesButton.action = @selector(goToFavorites:);
 		actionsView.scmButton.target       = self;
 		actionsView.scmButton.action       = @selector(goToSCMDataSource:);
 
@@ -303,14 +301,6 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 - (void)goToComputer:(id)sender      { [self goToURL:kURLLocationComputer]; }
 - (void)goToHome:(id)sender          { [self goToURL:[NSURL fileURLWithPath:NSHomeDirectory()]]; }
 - (void)goToDesktop:(id)sender       { [self goToURL:[NSFileManager.defaultManager URLForDirectory:NSDesktopDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil]]; }
-
-- (void)goToFavorites:(id)sender
-{
-	if(![self.URL isEqual:kURLLocationFavorites])
-		[self goToURL:kURLLocationFavorites];
-	else if(self.canGoBack)
-		[self goBack:sender];
-}
 
 - (void)goToSCMDataSource:(id)sender
 {

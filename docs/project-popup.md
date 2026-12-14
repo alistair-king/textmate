@@ -3,6 +3,12 @@
 Press **Cmd+Shift+P** to open the projects popup. It lists your **projects**
 first, then your **Recent Folders**.
 
+With a window open, the popup is attached to it and closes when you click
+elsewhere. With no windows open (at launch, or after closing the last one) it
+stands alone and stays up when you click elsewhere or switch apps; Escape or a
+choice closes it, and so does a window opening or coming forward (for example
+a file opened from the Finder).
+
 ## Projects
 
 A project is a folder named after it that holds the main branch's checkout and

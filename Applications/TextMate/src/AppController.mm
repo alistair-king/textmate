@@ -1,7 +1,6 @@
 #import "LSPBridge.h"
 #import "AppController.h"
 #import "OakMainMenu.h"
-#import "Favorites.h"
 #import "AboutWindowController.h"
 #import "TMPlugInController.h"
 #import "RMateServer.h"
@@ -130,7 +129,6 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 						{ @"Clear Menu", @selector(clearRecentDocuments:) },
 					}
 				},
-				{ @"Open Recent Project…",    @selector(openFavorites:),            @"O"   },
 				{ @"New Project…",            @selector(newProject:)                       },
 				{ @"Add Project…",            @selector(addProject:)                       },
 				{ /* -------- */ },
@@ -414,7 +412,6 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Computer",         @selector(goToComputer:),           @"C"   },
 				{ @"Home",             @selector(goToHome:),               @"H"   },
 				{ @"Desktop",          @selector(goToDesktop:)                    },
-				{ @"Favorites",        @selector(goToFavorites:)                  },
 				{ /* -------- */ },
 				{ @"Go to Folder…",    @selector(orderFrontGoToFolder:)           },
 				{ @"Reload",           @selector(reload:)                         },
@@ -758,28 +755,15 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 	[BundleEditor.sharedInstance showWindow:self];
 }
 
+// At launch and on reactivation without windows. Builds without OakSwiftUI
+// have no projects panel and open an untitled document instead.
 - (void)showProjectsPanel
 {
 #if HAVE_OAK_SWIFTUI
 	[self showCommandPalette:self];
 #else
-	[self openFavorites:self];
+	[self newDocument:self];
 #endif
-}
-
-- (IBAction)openFavorites:(id)sender
-{
-	FavoriteChooser* chooser = FavoriteChooser.sharedInstance;
-	chooser.action = @selector(didSelectFavorite:);
-	[chooser showWindow:self];
-}
-
-- (void)didSelectFavorite:(id)sender
-{
-	NSMutableArray* paths = [NSMutableArray array];
-	for(id item in [sender selectedItems])
-		[paths addObject:[item valueForKey:@"path"]];
-	OakOpenDocuments(paths, YES);
 }
 
 // =======================

@@ -101,6 +101,13 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   window comes forward; with none open, its last-used worktree opens.
 - [ ] **New Project.** New Project… with Worktrees: the new project is listed
   at once.
+- [ ] **Stays up without windows.** Close every window: the popup appears.
+  Click the desktop, switch to another app and back: it is still there.
+  Escape closes it.
+- [ ] **A window opens under it.** With no windows and the popup up, switch
+  to the Finder and open a text file with TextMate: the popup closes.
+- [ ] **Closes with a window.** With a window open, ⌘⇧P then click the
+  window: the popup closes.
 
 ## History
 
