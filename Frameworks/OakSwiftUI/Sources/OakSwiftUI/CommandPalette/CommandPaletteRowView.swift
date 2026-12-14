@@ -4,7 +4,6 @@ struct CommandPaletteRowView: View {
 	let item: OakCommandPaletteItem
 	let matchedIndices: [Int]
 	let isSelected: Bool
-	var isHidden: Bool = false
 	var isCompactProject: Bool = false
 	@EnvironmentObject var theme: OakThemeEnvironment
 
@@ -47,11 +46,6 @@ struct CommandPaletteRowView: View {
 					.lineLimit(1)
 					.layoutPriority(1)
 			}
-			if isHidden {
-				Image(systemName: "eye.slash")
-					.foregroundStyle(.secondary)
-					.accessibilityLabel("Hidden workspace")
-			}
 
 			if !item.statusText.isEmpty {
 				Text(item.statusText)
@@ -75,7 +69,7 @@ struct CommandPaletteRowView: View {
 		.frame(height: isCompactProject ? max(theme.fontSize * 1.6, 24) : max(theme.fontSize * 2.4, 32))
 		.background(isSelected ? Color.accentColor : Color.clear)
 		.cornerRadius(4)
-		.opacity((item.enabled ? 1.0 : 0.4) * (isHidden ? 0.6 : 1.0))
+		.opacity(item.enabled ? 1.0 : 0.4)
 	}
 
 	private func highlightedTitle(_ title: String, matches: [Int]) -> Text {

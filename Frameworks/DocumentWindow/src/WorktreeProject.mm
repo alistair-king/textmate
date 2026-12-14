@@ -39,6 +39,11 @@ static NSString* RepositoryName (NSString* remoteURL)
 
 NSString* WorktreeProjectName (NSString* checkout)
 {
+	return WorktreeProjectContainer(checkout).lastPathComponent;
+}
+
+NSString* WorktreeProjectContainer (NSString* checkout)
+{
 	if(!checkout.length)
 		return nil;
 	checkout = checkout.stringByStandardizingPath;
@@ -79,11 +84,11 @@ NSString* WorktreeProjectName (NSString* checkout)
 
 	NSString* layout = ConfigValue(config, @"textmate", @"layout");
 	if(layout && [layout caseInsensitiveCompare:@"worktrees"] == NSOrderedSame)
-		return container.lastPathComponent;
+		return container;
 
 	// Projects laid out by hand: the container is named after the repository.
 	NSString* name = RepositoryName(ConfigValue(config, @"remote\\s+\"origin\"", @"url"));
 	if(name && [container.lastPathComponent caseInsensitiveCompare:name] == NSOrderedSame)
-		return container.lastPathComponent;
+		return container;
 	return nil;
 }

@@ -30,6 +30,14 @@ import AppKit
 	@objc public var workspaceAliases: [String] = []
 	// A new worktree can be added beside this project's main checkout.
 	@objc public var canAddWorktree: Bool = false
+	// The registered project (container folder) this worktree belongs to; empty for a recent folder.
+	@objc public var projectContainerPath: String = ""
+	// A folder opened outside any registered project, listed after the projects.
+	@objc public var isRecentFolder: Bool = false
+	// A registered project's own row, heading its worktrees; choosing it opens the last-used one.
+	@objc public var isProjectHeading: Bool = false
+	// A registered project's linked worktree (not its main checkout), which Remove Worktree… deletes.
+	@objc public var canRemoveWorktree: Bool = false
 	@objc public weak var sourceMenuItem: NSMenuItem?
 
 	@objc public init(title: String, subtitle: String, keyEquivalent: String,

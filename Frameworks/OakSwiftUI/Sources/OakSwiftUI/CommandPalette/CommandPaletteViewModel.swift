@@ -91,21 +91,18 @@ public class CommandPaletteViewModel: ObservableObject {
 	@Published public private(set) var activeMode: PaletteMode = .recentProjects
 	@Published public private(set) var filteredItems: [RankedItem] = []
 	@Published public var selectedIndex: Int = 0
-	@Published public var showsHiddenProjects = false {
-		didSet { refreshProjectVisibility() }
-	}
-	public private(set) var hiddenWorkspaceIdentifiers: Set<String> = []
-	public private(set) var hiddenProjectIdentifiers: Set<String> = []
-	public private(set) var hiddenProjectWorkspaces: [String: [String]] = [:]
-	public var onProjectVisibilityChanged: (() -> Void)?
 
 	public var onItemSelected: ((OakCommandPaletteItem) -> Void)?
 	public var onDismiss: (() -> Void)?
 	public var onModeSwitch: ((PaletteMode) -> [OakCommandPaletteItem])?
 	public var onSearchDocument: ((String) -> [OakCommandPaletteItem])?
 	public var onNewProject: (() -> Void)?
-	public var onImportProject: (() -> Void)?
+	public var onAddProject: (() -> Void)?
+	public var onAddFolderAsProject: ((OakCommandPaletteItem) -> Void)?
 	public var onNewWorktree: ((OakCommandPaletteItem) -> Void)?
+	public var onRenameProject: ((OakCommandPaletteItem) -> Void)?
+	public var onRemoveProject: ((OakCommandPaletteItem) -> Void)?
+	public var onRemoveWorktree: ((OakCommandPaletteItem) -> Void)?
 
 	private var itemsByMode: [PaletteMode: [OakCommandPaletteItem]] = [:]
 	public private(set) var frecencyData: [String: FrecencyEntry] = [:]
@@ -133,91 +130,6 @@ public class CommandPaletteViewModel: ObservableObject {
 		if activeMode == .recentProjects {
 			selectedIndex = filteredItems.firstIndex { $0.item.actionIdentifier == selection } ?? min(previousIndex, max(filteredItems.count - 1, 0))
 		}
-	}
-
-	public var hasHiddenProjects: Bool {
-		!hiddenWorkspaceIdentifiers.isEmpty || !hiddenProjectIdentifiers.isEmpty
-	}
-
-	public func loadProjectVisibility(workspaces: Set<String>, projects: Set<String>, projectWorkspaces: [String: [String]]) {
-		hiddenWorkspaceIdentifiers = workspaces
-		hiddenProjectIdentifiers = projects
-		hiddenProjectWorkspaces = projectWorkspaces
-		refreshProjectVisibility()
-	}
-
-	private func containsWorkspace(_ identifier: String, in hidden: String) -> Bool {
-		identifier == hidden || identifier.hasPrefix(hidden + "/")
-	}
-
-	private func hiddenGroups(for item: OakCommandPaletteItem) -> Set<String> {
-		let group = item.projectGroupIdentifier.isEmpty ? item.actionIdentifier : "project:" + item.projectGroupIdentifier
-		return Set(hiddenProjectIdentifiers.filter { hidden in
-			hidden == group || matchesHiddenWorkspace(item, identifier: hidden)
-				|| (hiddenProjectWorkspaces[hidden] ?? []).contains { matchesHiddenWorkspace(item, identifier: $0) }
-		})
-	}
-
-	private func matchesHiddenWorkspace(_ item: OakCommandPaletteItem, identifier: String) -> Bool {
-		item.actionIdentifier == identifier || item.workspaceAliases.contains(identifier)
-			|| (item.projectGroupIdentifier.isEmpty && containsWorkspace(item.actionIdentifier, in: identifier))
-	}
-
-	public func isProjectGroupHidden(_ item: OakCommandPaletteItem) -> Bool {
-		!hiddenGroups(for: item).isEmpty
-	}
-
-	public func isProjectHidden(_ item: OakCommandPaletteItem) -> Bool {
-		guard item.category == .recentProject else { return false }
-		return isProjectGroupHidden(item) || hiddenWorkspaceIdentifiers.contains { matchesHiddenWorkspace(item, identifier: $0) }
-	}
-
-	public func hideWorkspace(_ item: OakCommandPaletteItem) {
-		guard item.category == .recentProject else { return }
-		hiddenWorkspaceIdentifiers.insert(item.actionIdentifier)
-		projectVisibilityChanged()
-	}
-
-	public func hideProject(_ item: OakCommandPaletteItem) {
-		guard item.category == .recentProject else { return }
-		let group = item.projectGroupIdentifier.isEmpty ? item.actionIdentifier : "project:" + item.projectGroupIdentifier
-		hiddenProjectIdentifiers.insert(group)
-		let siblings = (itemsByMode[.recentProjects] ?? []).filter {
-			item.projectGroupIdentifier.isEmpty ? $0.actionIdentifier == item.actionIdentifier : $0.projectGroupIdentifier == item.projectGroupIdentifier
-		}
-		// Remember known linked paths as well, so hidden projects stay hidden
-		// before asynchronous Git discovery restores their group metadata.
-		hiddenProjectWorkspaces[group] = Array(Set(siblings.map(\.actionIdentifier) + siblings.flatMap(\.workspaceAliases) + item.projectWorkspaceIdentifiers)).sorted()
-		projectVisibilityChanged()
-	}
-
-	public func showWorkspace(_ item: OakCommandPaletteItem) {
-		hiddenWorkspaceIdentifiers = hiddenWorkspaceIdentifiers.filter { !matchesHiddenWorkspace(item, identifier: $0) }
-		projectVisibilityChanged()
-	}
-
-	public func showProject(_ item: OakCommandPaletteItem) {
-		for group in hiddenGroups(for: item) {
-			hiddenProjectIdentifiers.remove(group)
-			hiddenProjectWorkspaces.removeValue(forKey: group)
-		}
-		projectVisibilityChanged()
-	}
-
-	public func restoreAllProjects() {
-		hiddenWorkspaceIdentifiers.removeAll()
-		hiddenProjectIdentifiers.removeAll()
-		hiddenProjectWorkspaces.removeAll()
-		projectVisibilityChanged()
-	}
-
-	private func projectVisibilityChanged() {
-		refreshProjectVisibility()
-		onProjectVisibilityChanged?()
-	}
-
-	private func refreshProjectVisibility() {
-		updateProjects(itemsByMode[.recentProjects] ?? [])
 	}
 
 	public func selectNext() {
@@ -314,7 +226,7 @@ public class CommandPaletteViewModel: ObservableObject {
 			filteredItems = []
 			return
 		}
-		let items = activeMode == .recentProjects && !showsHiddenProjects ? storedItems.filter { !isProjectHidden($0) } : storedItems
+		let items = storedItems
 
 		if query.isEmpty {
 			filteredItems = groupProjects(items.map { RankedItem(item: $0, matchedIndices: [], score: 0) })
@@ -347,11 +259,31 @@ public class CommandPaletteViewModel: ObservableObject {
 			if groups[key] == nil { keys.append(key) }
 			groups[key, default: []].append(ranked)
 		}
-		return keys.flatMap { groups[$0] ?? [] }
+		// A project's heading leads its group, also when a search matched only worktrees.
+		let headings = (itemsByMode[.recentProjects] ?? []).filter(\.isProjectHeading)
+		for key in keys {
+			guard var group = groups[key], let first = group.first, !first.item.projectContainerPath.isEmpty else { continue }
+			if let index = group.firstIndex(where: \.item.isProjectHeading) {
+				group.insert(group.remove(at: index), at: 0)
+			} else if let heading = headings.first(where: { $0.projectGroupIdentifier == first.item.projectGroupIdentifier }) {
+				group.insert(RankedItem(item: heading, matchedIndices: [], score: 0), at: 0)
+			}
+			groups[key] = group
+		}
+		// Registered projects first, then recent folders, each in ranked order.
+		let ordered = keys.filter { !(groups[$0]?.first?.item.isRecentFolder ?? false) } + keys.filter { groups[$0]?.first?.item.isRecentFolder ?? false }
+		return ordered.flatMap { groups[$0] ?? [] }
 	}
 
+	// The first recent folder, which the view heads with "Recent Folders".
+	public func startsRecentFolders(at index: Int) -> Bool {
+		guard activeMode == .recentProjects, filteredItems.indices.contains(index), filteredItems[index].item.isRecentFolder else { return false }
+		return index == 0 || !filteredItems[index - 1].item.isRecentFolder
+	}
+
+	// A heading drawn above a recent folder's worktrees; a registered project has its own heading row.
 	public func startsProjectGroup(at index: Int) -> Bool {
-		guard activeMode == .recentProjects, filteredItems.indices.contains(index) else { return false }
+		guard activeMode == .recentProjects, filteredItems.indices.contains(index), filteredItems[index].item.projectContainerPath.isEmpty else { return false }
 		guard hasMultipleProjectWorkspaces(filteredItems[index].item) else { return false }
 		let group = filteredItems[index].item.projectGroupIdentifier
 		return !group.isEmpty && (index == 0 || filteredItems[index - 1].item.projectGroupIdentifier != group)
@@ -361,17 +293,22 @@ public class CommandPaletteViewModel: ObservableObject {
 		guard item.category == .recentProject, !item.projectGroupIdentifier.isEmpty else { return false }
 		// Count the known checkouts, not just the current search matches. A
 		// branch/path search must not make a multi-worktree project collapse.
-		let siblings = (itemsByMode[.recentProjects] ?? []).filter { $0.projectGroupIdentifier == item.projectGroupIdentifier }
+		let siblings = (itemsByMode[.recentProjects] ?? []).filter { $0.projectGroupIdentifier == item.projectGroupIdentifier && !$0.isProjectHeading }
 		return Set(siblings.map(\.actionIdentifier) + item.projectWorkspaceIdentifiers).count > 1
 	}
 
 	public func isCompactProject(_ item: OakCommandPaletteItem) -> Bool {
-		item.category == .recentProject && !item.projectGroupIdentifier.isEmpty && !hasMultipleProjectWorkspaces(item)
+		item.category == .recentProject && !item.projectGroupIdentifier.isEmpty && item.projectContainerPath.isEmpty && !hasMultipleProjectWorkspaces(item)
+	}
+
+	// Worktree rows under a heading are indented beside a guide line.
+	public func isIndented(_ item: OakCommandPaletteItem) -> Bool {
+		!item.isProjectHeading && (!item.projectContainerPath.isEmpty || hasMultipleProjectWorkspaces(item))
 	}
 
 	public func projectGroupCaption(for identifier: String) -> String {
-		let total = (itemsByMode[.recentProjects] ?? []).filter { $0.projectGroupIdentifier == identifier && (showsHiddenProjects || !isProjectHidden($0)) }.count
-		let visible = filteredItems.filter { $0.item.projectGroupIdentifier == identifier }.count
+		let total = (itemsByMode[.recentProjects] ?? []).filter { $0.projectGroupIdentifier == identifier && !$0.isProjectHeading }.count
+		let visible = filteredItems.filter { $0.item.projectGroupIdentifier == identifier && !$0.item.isProjectHeading }.count
 		if visible != total { return "\(visible) of \(total) workspaces" }
 		return "\(total) workspace\(total == 1 ? "" : "s")"
 	}

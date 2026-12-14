@@ -180,6 +180,134 @@ NSString* ProjectCreationAddWorktree (NSString* mainCheckout, NSString* branch, 
 	return RunGit(git, mainCheckout, arguments, nil, error) ? target : nil;
 }
 
+BOOL ProjectCreationWorktreeHasChanges (NSString* worktree, NSString* git, BOOL* hasChanges, NSError** error)
+{
+	NSString* output;
+	if(!RunGit(git, worktree, @[ @"status", @"--porcelain", @"--untracked-files=normal" ], &output, error))
+		return NO;
+	*hasChanges = output.length > 0;
+	return YES;
+}
+
+BOOL ProjectCreationRemoveWorktree (NSString* mainCheckout, NSString* worktree, BOOL force, NSString* git, NSError** error)
+{
+	NSArray* arguments = force ? @[ @"worktree", @"remove", @"--force", worktree ] : @[ @"worktree", @"remove", worktree ];
+	return RunGit(git, mainCheckout, arguments, nil, error);
+}
+
+// The path with symbolic links resolved (/tmp → /private/tmp), as Git reports worktrees.
+static NSString* RealPath (NSString* path)
+{
+	char buffer[PATH_MAX];
+	return realpath(path.fileSystemRepresentation, buffer) ? @(buffer) : path.stringByStandardizingPath;
+}
+
+NSString* ProjectCreationConvertClone (NSString* clone, NSString* git, NSError** error)
+{
+	NSFileManager* fm = NSFileManager.defaultManager;
+	clone = RealPath(clone);
+	NSString* name = clone.lastPathComponent;
+	BOOL isDirectory = NO;
+	if(![fm fileExistsAtPath:[clone stringByAppendingPathComponent:@".git"] isDirectory:&isDirectory] || !isDirectory)
+	{
+		if(error) *error = Failure([NSString stringWithFormat:@"“%@” is not a repository’s main checkout.", name]);
+		return nil;
+	}
+	NSString* branch;
+	if(!RunGit(git, clone, @[ @"symbolic-ref", @"--quiet", @"--short", @"HEAD" ], &branch, nil) || !(branch = [branch stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]).length)
+	{
+		if(error) *error = Failure([NSString stringWithFormat:@"“%@” has no branch checked out. Check out a branch first: the checkout’s folder is named after it.", name]);
+		return nil;
+	}
+
+	// Linked worktrees, to repair afterwards; those inside the clone move with it.
+	NSString* list;
+	if(!RunGit(git, clone, @[ @"worktree", @"list", @"--porcelain" ], &list, error))
+		return nil;
+	NSString* checkout = [clone stringByAppendingPathComponent:ProjectCreationBranchDirectoryName(branch)];
+	NSMutableArray* linked = [NSMutableArray array];
+	NSMutableArray* moved  = [NSMutableArray array];
+	for(NSString* line in [list componentsSeparatedByString:@"\n"])
+	{
+		if(![line hasPrefix:@"worktree "])
+			continue;
+		NSString* path = RealPath([line substringFromIndex:9]);
+		if([path isEqual:clone])
+			continue; // the main checkout
+		[linked addObject:path];
+		[moved addObject:[path hasPrefix:[clone stringByAppendingString:@"/"]] ? [checkout stringByAppendingPathComponent:[path substringFromIndex:clone.length + 1]] : path];
+	}
+
+	NSString* temporary = [clone.stringByDeletingLastPathComponent stringByAppendingPathComponent:[NSString stringWithFormat:@".%@-converting-%@", name, NSUUID.UUID.UUIDString]];
+	NSError* failure = nil;
+	if(![fm moveItemAtPath:clone toPath:temporary error:&failure])
+	{
+		if(error) *error = failure;
+		return nil;
+	}
+	if(![fm createDirectoryAtPath:clone withIntermediateDirectories:NO attributes:nil error:&failure])
+	{
+		[fm moveItemAtPath:temporary toPath:clone error:nil];
+		if(error) *error = failure;
+		return nil;
+	}
+	if(![fm moveItemAtPath:temporary toPath:checkout error:&failure])
+	{
+		rmdir(clone.fileSystemRepresentation);
+		[fm moveItemAtPath:temporary toPath:clone error:nil];
+		if(error) *error = failure;
+		return nil;
+	}
+	if(!RunGit(git, checkout, [@[ @"worktree", @"repair" ] arrayByAddingObjectsFromArray:moved], nil, &failure) ||
+		!RunGit(git, checkout, @[ @"config", kProjectCreationLayoutConfigKey, @"worktrees" ], nil, &failure))
+	{
+		// Back where it was, with its worktrees pointing at it again.
+		[fm moveItemAtPath:checkout toPath:temporary error:nil];
+		rmdir(clone.fileSystemRepresentation); // only if empty
+		[fm moveItemAtPath:temporary toPath:clone error:nil];
+		RunGit(git, clone, [@[ @"worktree", @"repair" ] arrayByAddingObjectsFromArray:linked], nil, nil);
+		if(error) *error = failure;
+		return nil;
+	}
+	return checkout;
+}
+
+id ProjectCreationRewritePaths (id plist, NSString* oldPath, NSString* newPath)
+{
+	if([plist isKindOfClass:NSDictionary.class])
+	{
+		NSMutableDictionary* res = [NSMutableDictionary dictionary];
+		for(id key in plist)
+			res[key] = ProjectCreationRewritePaths(plist[key], oldPath, newPath);
+		return res;
+	}
+	if([plist isKindOfClass:NSArray.class])
+	{
+		NSMutableArray* res = [NSMutableArray array];
+		for(id value in plist)
+			[res addObject:ProjectCreationRewritePaths(value, oldPath, newPath)];
+		return res;
+	}
+	if([plist isKindOfClass:NSString.class])
+	{
+		NSString* str = plist;
+		NSString* oldURL = [NSURL fileURLWithPath:oldPath isDirectory:YES].absoluteString; // ends with "/"
+		NSString* newURL = [NSURL fileURLWithPath:newPath isDirectory:YES].absoluteString;
+		if([str isEqual:oldPath] || [str hasPrefix:[oldPath stringByAppendingString:@"/"]])
+			return [newPath stringByAppendingString:[str substringFromIndex:oldPath.length]];
+		if([str hasPrefix:oldURL])
+			return [newURL stringByAppendingString:[str substringFromIndex:oldURL.length]];
+		if([str isEqual:[oldURL substringToIndex:oldURL.length - 1]])
+			return [newURL substringToIndex:newURL.length - 1];
+	}
+	return plist;
+}
+
+BOOL ProjectCreationMarkLayout (NSString* mainCheckout, NSString* git, NSError** error)
+{
+	return RunGit(git, mainCheckout, @[ @"config", kProjectCreationLayoutConfigKey, @"worktrees" ], nil, error);
+}
+
 NSString* ProjectCreationImportPath (NSString* folder)
 {
 	NSFileManager* fm = NSFileManager.defaultManager;

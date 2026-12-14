@@ -1,5 +1,6 @@
 #include <cmath>
 #include <sys/stat.h>
+#include <fcntl.h>
 #import "EditorContextService.h"
 #import "EditorContextBuffer.h"
 #import "EditorContextDiagnostics.h"
@@ -99,6 +100,7 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 	scm::info_ptr                          _projectSCMInfo;
 	std::map<std::string, std::string>     _projectSCMVariables;
 	NSString*                              _worktreeProjectName;
+	dispatch_source_t                      _projectFolderSource; // watches _projectPath for removal
 	std::vector<std::string>               _projectScopeAttributes;  // kSettingsScopeAttributesKey
 	std::vector<std::string>               _externalScopeAttributes; // attr.scm.git, attr.project.ninja
 	NSUInteger                             _externalScopeAttributesGeneration;
@@ -666,6 +668,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (void)dealloc
 {
+	if(_projectFolderSource)
+		dispatch_source_cancel(_projectFolderSource);
 	for(NSString* keyPath in kObservedKeyPaths)
 		[self removeObserver:self forKeyPath:keyPath];
 
@@ -1944,6 +1948,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	{
 		_projectPath = newProjectPath;
 		_worktreeProjectName = WorktreeProjectName(_projectPath);
+		[self watchProjectFolder];
 		if(_projectSCMInfo = scm::info(to_s(_projectPath)))
 		{
 			__weak DocumentWindowController* weakSelf = self;
@@ -2033,6 +2038,48 @@ static NSDictionary* ContextDocument(OakDocument* document)
 - (std::map<std::string, std::string> const&)documentSCMVariables
 {
 	return _documentSCMVariables;
+}
+
+// A project folder removed or moved away while the window is open (e.g. by
+// git worktree remove in a terminal) gets a sheet offering to close the window.
+- (void)watchProjectFolder
+{
+	if(_projectFolderSource)
+		dispatch_source_cancel(_projectFolderSource);
+	_projectFolderSource = nil;
+
+	int fd = _projectPath ? open(_projectPath.fileSystemRepresentation, O_EVTONLY) : -1;
+	if(fd == -1)
+		return;
+	dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, fd, DISPATCH_VNODE_DELETE|DISPATCH_VNODE_RENAME|DISPATCH_VNODE_REVOKE, dispatch_get_main_queue());
+	__weak DocumentWindowController* weakSelf = self;
+	NSString* path = _projectPath;
+	dispatch_source_set_event_handler(source, ^{ [weakSelf projectFolderMayBeGone:path]; });
+	dispatch_source_set_cancel_handler(source, ^{ close(fd); });
+	dispatch_resume(source);
+	_projectFolderSource = source;
+}
+
+- (void)projectFolderMayBeGone:(NSString*)path
+{
+	if(![path isEqualToString:_projectPath] || [NSFileManager.defaultManager fileExistsAtPath:path])
+		return;
+	// Once per folder: the folder can't come back to this watch.
+	dispatch_source_cancel(_projectFolderSource);
+	_projectFolderSource = nil;
+	if(!self.window.isVisible)
+		return;
+
+	NSAlert* alert = [NSAlert new];
+	alert.messageText     = [NSString stringWithFormat:@"“%@” is gone", path.lastPathComponent];
+	alert.informativeText = [NSString stringWithFormat:@"%@ was removed or moved outside TextMate. Unsaved changes in this window are kept until you close it.", path.stringByAbbreviatingWithTildeInPath];
+	[alert addButtonWithTitle:@"Close Window"];
+	[alert addButtonWithTitle:@"Keep Open"];
+	__weak DocumentWindowController* weakSelf = self;
+	[alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response){
+		if(response == NSAlertFirstButtonReturn)
+			[weakSelf.window performClose:nil];
+	}];
 }
 
 - (void)takeProjectPathFrom:(NSMenuItem*)aMenuItem

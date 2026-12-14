@@ -40,18 +40,14 @@ struct CommandPaletteView: View {
 			if viewModel.activeMode == .recentProjects {
 				Menu {
 					Button("New Project…") { viewModel.onNewProject?() }
-					Button("Import Existing Folder…") { viewModel.onImportProject?() }
+					Button("Add Project…") { viewModel.onAddProject?() }
 					if let item = viewModel.selectedItem, item.canAddWorktree {
 						Button("New Worktree in \(item.projectGroupTitle)…") { viewModel.onNewWorktree?(item) }
 					}
-					Divider()
-					if let item = viewModel.selectedItem {
-						projectVisibilityActions(item)
+					if let item = viewModel.selectedItem, !item.projectContainerPath.isEmpty || item.isRecentFolder {
 						Divider()
+						projectActions(item)
 					}
-					Toggle("Show Hidden Workspaces", isOn: $viewModel.showsHiddenProjects)
-					Button("Restore All Hidden Entries") { viewModel.restoreAllProjects() }
-						.disabled(!viewModel.hasHiddenProjects)
 				} label: {
 					Image(systemName: "ellipsis.circle")
 				}
@@ -80,25 +76,33 @@ struct CommandPaletteView: View {
 			ScrollView(.vertical) {
 				LazyVStack(spacing: 0) {
 					ForEach(Array(viewModel.filteredItems.enumerated()), id: \.element.id) { index, ranked in
+						if viewModel.startsRecentFolders(at: index) {
+							recentFoldersHeader
+						}
 						if viewModel.startsProjectGroup(at: index) {
 							projectGroupHeader(ranked.item)
 						}
-						CommandPaletteRowView(
-							item: ranked.item,
-							matchedIndices: ranked.matchedIndices,
-							isSelected: index == viewModel.selectedIndex,
-							isHidden: viewModel.isProjectHidden(ranked.item),
-							isCompactProject: viewModel.isCompactProject(ranked.item)
-						)
-						.padding(.leading, viewModel.hasMultipleProjectWorkspaces(ranked.item) ? 12 : 0)
-						.overlay(alignment: .leading) {
-							if viewModel.hasMultipleProjectWorkspaces(ranked.item) {
-								Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 1).padding(.leading, 4)
+						Group {
+							if ranked.item.isProjectHeading {
+								projectHeadingRow(ranked.item, isSelected: index == viewModel.selectedIndex)
+							} else {
+								CommandPaletteRowView(
+									item: ranked.item,
+									matchedIndices: ranked.matchedIndices,
+									isSelected: index == viewModel.selectedIndex,
+									isCompactProject: viewModel.isCompactProject(ranked.item)
+								)
+								.padding(.leading, viewModel.isIndented(ranked.item) ? 12 : 0)
+								.overlay(alignment: .leading) {
+									if viewModel.isIndented(ranked.item) {
+										Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 1).padding(.leading, 4)
+									}
+								}
 							}
 						}
 						.contextMenu {
 							newWorktreeAction(ranked.item)
-							projectVisibilityActions(ranked.item)
+							projectActions(ranked.item)
 						}
 						.id(ranked.id)
 						.contentShape(Rectangle())
@@ -124,6 +128,25 @@ struct CommandPaletteView: View {
 	}
 
 	private func projectGroupHeader(_ item: OakCommandPaletteItem) -> some View {
+		projectGroupLabel(item, isSelected: false)
+			.contextMenu {
+				newWorktreeAction(item)
+				projectActions(item)
+			}
+	}
+
+	// A registered project's own row: selectable, it opens the last-used worktree.
+	private func projectHeadingRow(_ item: OakCommandPaletteItem, isSelected: Bool) -> some View {
+		projectGroupLabel(item, isSelected: isSelected)
+			.background(isSelected ? Color.accentColor : Color.clear)
+			.foregroundStyle(isSelected ? Color(nsColor: .alternateSelectedControlTextColor) : Color(nsColor: theme.foregroundColor))
+			.cornerRadius(4)
+			.padding(.top, 4)
+			.accessibilityAddTraits(.isButton)
+			.accessibilityHint("Opens the project's last-used worktree")
+	}
+
+	private func projectGroupLabel(_ item: OakCommandPaletteItem, isSelected: Bool) -> some View {
 		HStack(spacing: 8) {
 			Image(systemName: "folder.fill")
 				.foregroundStyle(.secondary)
@@ -148,14 +171,17 @@ struct CommandPaletteView: View {
 		.padding(.bottom, 5)
 		.accessibilityElement(children: .combine)
 		.accessibilityAddTraits(.isHeader)
-		.contextMenu {
-			newWorktreeAction(item)
-			if viewModel.isProjectGroupHidden(item) {
-				Button("Show Project") { viewModel.showProject(item) }
-			} else {
-				Button("Hide Project") { viewModel.hideProject(item) }
-			}
-		}
+	}
+
+	private var recentFoldersHeader: some View {
+		Text("Recent Folders")
+			.font(.system(size: max(theme.fontSize - 2, 9), weight: .semibold))
+			.foregroundStyle(.secondary)
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.padding(.horizontal, 8)
+			.padding(.top, 10)
+			.padding(.bottom, 4)
+			.accessibilityAddTraits(.isHeader)
 	}
 
 	@ViewBuilder private func newWorktreeAction(_ item: OakCommandPaletteItem) -> some View {
@@ -165,18 +191,17 @@ struct CommandPaletteView: View {
 		}
 	}
 
-	@ViewBuilder private func projectVisibilityActions(_ item: OakCommandPaletteItem) -> some View {
-		if item.category == .recentProject {
-			if viewModel.isProjectGroupHidden(item) {
-				Button("Show Project") { viewModel.showProject(item) }
-			} else {
-				if viewModel.isProjectHidden(item) {
-					Button("Show Workspace") { viewModel.showWorkspace(item) }
-				} else {
-					Button("Hide Workspace") { viewModel.hideWorkspace(item) }
-				}
-				Button("Hide Project") { viewModel.hideProject(item) }
+	// Rename and remove a registered project; neither touches its folders.
+	@ViewBuilder private func projectActions(_ item: OakCommandPaletteItem) -> some View {
+		if !item.projectContainerPath.isEmpty {
+			if item.canRemoveWorktree {
+				Button("Remove Worktree…") { viewModel.onRemoveWorktree?(item) }
+				Divider()
 			}
+			Button("Rename Project…") { viewModel.onRenameProject?(item) }
+			Button("Remove Project") { viewModel.onRemoveProject?(item) }
+		} else if item.isRecentFolder {
+			Button("Add as Project…") { viewModel.onAddFolderAsProject?(item) }
 		}
 	}
 }

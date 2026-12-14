@@ -38,17 +38,6 @@ private class KeyablePanel: NSPanel {
 		self.parentWindow = parentWindow
 
 		let vm = CommandPaletteViewModel()
-		let defaults = UserDefaults.standard
-		vm.loadProjectVisibility(
-			workspaces: Set(defaults.stringArray(forKey: "commandPaletteHiddenWorkspaces") ?? []),
-			projects: Set(defaults.stringArray(forKey: "commandPaletteHiddenProjects") ?? []),
-			projectWorkspaces: defaults.dictionary(forKey: "commandPaletteHiddenProjectWorkspaces") as? [String: [String]] ?? [:])
-		vm.onProjectVisibilityChanged = { [weak vm] in
-			guard let vm else { return }
-			defaults.set(vm.hiddenWorkspaceIdentifiers.sorted(), forKey: "commandPaletteHiddenWorkspaces")
-			defaults.set(vm.hiddenProjectIdentifiers.sorted(), forKey: "commandPaletteHiddenProjects")
-			defaults.set(vm.hiddenProjectWorkspaces, forKey: "commandPaletteHiddenProjectWorkspaces")
-		}
 
 		let commands = items.filter {
 			$0.category == .menuAction || $0.category == .bundleCommand
@@ -78,11 +67,23 @@ private class KeyablePanel: NSPanel {
 		vm.onNewProject = { [weak self] in
 			self?.dismissForProjectAction { $0.commandPaletteRequestNewProject() }
 		}
-		vm.onImportProject = { [weak self] in
-			self?.dismissForProjectAction { $0.commandPaletteRequestImportProject() }
+		vm.onAddProject = { [weak self] in
+			self?.dismissForProjectAction { $0.commandPaletteRequestAddProject() }
+		}
+		vm.onAddFolderAsProject = { [weak self] item in
+			self?.dismissForProjectAction { $0.commandPaletteRequestAddFolderAsProject(item) }
 		}
 		vm.onNewWorktree = { [weak self] item in
 			self?.dismissForProjectAction { $0.commandPaletteRequestNewWorktree(item) }
+		}
+		vm.onRenameProject = { [weak self] item in
+			self?.dismissForProjectAction { $0.commandPaletteRequestRenameProject(item) }
+		}
+		vm.onRemoveProject = { [weak self] item in
+			self?.dismissForProjectAction { $0.commandPaletteRequestRemoveProject(item) }
+		}
+		vm.onRemoveWorktree = { [weak self] item in
+			self?.dismissForProjectAction { $0.commandPaletteRequestRemoveWorktree(item) }
 		}
 
 		self.viewModel = vm

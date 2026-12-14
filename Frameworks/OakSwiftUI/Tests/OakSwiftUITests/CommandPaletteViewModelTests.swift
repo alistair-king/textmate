@@ -184,7 +184,7 @@ struct CommandPaletteViewModelTests {
 		#expect(vm.selectedItem?.actionIdentifier == "project:/b/main")
 	}
 
-	@Test func searchKeepsMatchingWorkspacesGroupedAndReportsHiddenSiblings() {
+	@Test func searchKeepsMatchingWorkspacesGroupedAndCountsSiblings() {
 		let vm = CommandPaletteViewModel()
 		vm.setItems([
 			workspace("/a/main", branch: "main", repository: "/a"),
@@ -253,93 +253,88 @@ struct CommandPaletteViewModelTests {
 		#expect(!vm.isCompactProject(feature))
 	}
 
-	@Test func hideWorkspaceSurvivesRefreshAndCanBeRestored() {
+	// Registered projects come first, recent folders after them under their own
+	// heading, also when a recent folder ranks higher in a search.
+	@Test func recentFoldersFollowRegisteredProjects() {
+		let vm = CommandPaletteViewModel()
+		let folder = workspace("/scratch", branch: "", repository: "")
+		folder.isRecentFolder = true
+		let (heading, main, feature) = registeredProject()
+		let outside = workspace("/elsewhere/agent", branch: "agent", repository: "recent:/textmate/develop")
+		outside.isRecentFolder = true
+		vm.setItems([folder, main, outside, heading, feature], forMode: .recentProjects)
+		#expect(vm.filteredItems.map(\.item.actionIdentifier) == ["projectgroup:/textmate", "project:/textmate/develop", "project:/textmate/feature", "project:/scratch", "project:/elsewhere/agent"])
+		#expect(!vm.startsProjectGroup(at: 0)) // the heading is a row of its own
+		#expect(!vm.startsRecentFolders(at: 0))
+		#expect(vm.startsRecentFolders(at: 3))
+		#expect(!vm.startsRecentFolders(at: 4))
+		#expect(vm.projectGroupCaption(for: "/textmate/develop") == "2 workspaces")
+
+		vm.filterText = "scratch"
+		#expect(vm.filteredItems.map(\.item.actionIdentifier) == ["project:/scratch"])
+		#expect(vm.startsRecentFolders(at: 0))
+
+		// Keyboard order follows what is shown; the Recent Folders heading takes no index.
+		vm.filterText = ""
+		vm.selectNext(); vm.selectNext(); vm.selectNext()
+		#expect(vm.selectedItem?.actionIdentifier == "project:/scratch")
+	}
+
+	// A registered project's heading is a selectable row leading its worktrees,
+	// kept when a search matches only a worktree, and each project has one,
+	// also with a single worktree.
+	@Test func projectHeadingsAreSelectableRows() {
+		let vm = CommandPaletteViewModel()
+		let (heading, main, feature) = registeredProject()
+		vm.setItems([main, feature, heading], forMode: .recentProjects)
+		#expect(vm.filteredItems.first?.item.isProjectHeading == true)
+		#expect(vm.selectedItem?.actionIdentifier == "projectgroup:/textmate")
+		#expect(vm.isIndented(main) && vm.isIndented(feature) && !vm.isIndented(heading))
+		#expect(!vm.isCompactProject(main))
+
+		vm.filterText = "feature"
+		#expect(vm.filteredItems.map(\.item.actionIdentifier) == ["projectgroup:/textmate", "project:/textmate/feature"])
+		#expect(vm.projectGroupCaption(for: "/textmate/develop") == "1 of 2 workspaces")
+		vm.selectNext()
+		#expect(vm.selectedItem?.actionIdentifier == "project:/textmate/feature")
+
+		vm.filterText = ""
+		vm.setItems([heading, main], forMode: .recentProjects)
+		#expect(vm.filteredItems.map(\.item.actionIdentifier) == ["projectgroup:/textmate", "project:/textmate/develop"])
+		#expect(vm.isIndented(main))
+	}
+
+	private func registeredProject() -> (OakCommandPaletteItem, OakCommandPaletteItem, OakCommandPaletteItem) {
+		let heading = OakCommandPaletteItem(title: "textmate", subtitle: "/textmate", keyEquivalent: "", category: .recentProject, actionIdentifier: "projectgroup:/textmate")
+		heading.isProjectHeading = true
+		heading.searchText = "textmate /textmate"
+		let main = workspace("/textmate/develop", branch: "develop", repository: "/textmate/develop")
+		let feature = workspace("/textmate/feature", branch: "feature", repository: "/textmate/develop")
+		for item in [heading, main, feature] {
+			item.projectGroupIdentifier = "/textmate/develop"
+			item.projectContainerPath = "/textmate"
+		}
+		return (heading, main, feature)
+	}
+
+	@Test func withoutRecentFoldersThereIsNoHeading() {
 		let vm = CommandPaletteViewModel()
 		let main = workspace("/a/main", branch: "main", repository: "/a")
-		let feature = workspace("/a/feature", branch: "feature", repository: "/a")
-		vm.setItems([main, feature], forMode: .recentProjects)
-		vm.hideWorkspace(main)
-		#expect(vm.filteredItems.map(\.item.actionIdentifier) == [feature.actionIdentifier])
-		#expect(vm.projectGroupCaption(for: "/a") == "1 workspace")
-		vm.updateProjects([main, feature])
-		#expect(vm.filteredItems.count == 1)
-		vm.showsHiddenProjects = true
-		#expect(vm.filteredItems.count == 2)
-		#expect(vm.isProjectHidden(main))
-		vm.showWorkspace(main)
-		#expect(!vm.isProjectHidden(main))
-		#expect(!vm.hasHiddenProjects)
-	}
-
-	@Test func hideProjectIncludesFutureWorktreesButLeavesOtherRepositoriesVisible() {
-		let vm = CommandPaletteViewModel()
-		let main = workspace("/a", branch: "main", repository: "/a")
-		let clone = workspace("/clone", branch: "main", repository: "/clone")
-		vm.setItems([main, clone], forMode: .recentProjects)
-		vm.hideProject(main)
-		let future = workspace("/elsewhere/new-worktree", branch: "feature", repository: "/a")
-		vm.updateProjects([main, clone, future])
-		#expect(vm.filteredItems.map(\.item.actionIdentifier) == [clone.actionIdentifier])
-		vm.showProject(future)
-		#expect(vm.filteredItems.count == 3)
-	}
-
-	@Test func visibilityStateRoundTripsBeforeGitMetadataArrives() {
-		let vm = CommandPaletteViewModel()
-		let main = workspace("/a", branch: "main", repository: "/a")
-		main.projectWorkspaceIdentifiers = ["project:/a", "project:/elsewhere/linked"]
+		main.projectContainerPath = "/a"
 		vm.setItems([main], forMode: .recentProjects)
-		vm.hideProject(main)
-		let restored = CommandPaletteViewModel()
-		restored.loadProjectVisibility(workspaces: vm.hiddenWorkspaceIdentifiers, projects: vm.hiddenProjectIdentifiers, projectWorkspaces: vm.hiddenProjectWorkspaces)
-		let linked = workspace("/elsewhere/linked", branch: "", repository: "")
-		restored.setItems([linked], forMode: .recentProjects)
-		#expect(restored.filteredItems.isEmpty)
-		restored.showsHiddenProjects = true
-		#expect(restored.isProjectGroupHidden(linked))
-		restored.showProject(linked)
-		#expect(!restored.hasHiddenProjects)
+		#expect(!vm.startsRecentFolders(at: 0))
 	}
 
-	@Test func hiddenHistoricalSubdirectoryStaysHiddenAfterCheckoutFolding() {
-		let vm = CommandPaletteViewModel()
-		let subdirectory = workspace("/a/src", branch: "", repository: "")
-		vm.setItems([subdirectory], forMode: .recentProjects)
-		vm.hideWorkspace(subdirectory)
-		let root = workspace("/a", branch: "main", repository: "/a")
-		root.workspaceAliases = [subdirectory.actionIdentifier]
-		vm.updateProjects([root])
-		#expect(vm.filteredItems.isEmpty)
-		vm.showWorkspace(root)
-		#expect(vm.filteredItems.count == 1)
-	}
-
-	@Test func hidingOuterCheckoutDoesNotHideIndependentNestedRepository() {
-		let vm = CommandPaletteViewModel()
-		let outer = workspace("/a", branch: "main", repository: "/a")
-		let nested = workspace("/a/nested", branch: "main", repository: "/a/nested")
-		vm.setItems([outer, nested], forMode: .recentProjects)
-		vm.hideProject(outer)
-		#expect(vm.filteredItems.map(\.item.actionIdentifier) == [nested.actionIdentifier])
-		vm.restoreAllProjects()
-		vm.hideWorkspace(outer)
-		#expect(vm.filteredItems.map(\.item.actionIdentifier) == [nested.actionIdentifier])
-	}
-
-	@Test func hiddenPlainProjectsCanBeRestoredAndCommandsRemainAvailable() {
+	@Test func commandsStayAvailableBesideProjects() {
 		let vm = CommandPaletteViewModel()
 		let plain = workspace("/plain", branch: "", repository: "")
+		plain.isRecentFolder = true
 		let command = OakCommandPaletteItem(title: "Build", subtitle: "", keyEquivalent: "", category: .menuAction, actionIdentifier: "menu:build")
 		vm.setItems([plain], forMode: .recentProjects)
 		vm.setItems([command], forMode: .commands)
-		var saves = 0
-		vm.onProjectVisibilityChanged = { saves += 1 }
-		vm.hideProject(plain)
-		#expect(vm.filteredItems.isEmpty)
 		vm.filterText = ">build"
 		#expect(vm.selectedItem?.actionIdentifier == command.actionIdentifier)
-		vm.restoreAllProjects()
-		#expect(saves == 2)
+		#expect(!vm.startsRecentFolders(at: 0))
 		vm.filterText = ""
 		#expect(vm.filteredItems.count == 1)
 	}
