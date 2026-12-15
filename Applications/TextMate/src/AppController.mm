@@ -247,7 +247,6 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Terminal Panel", .delegate = TerminalPanelMenu.sharedInstance, .submenu = {
 					{ @"Show Terminal Panel", @selector(toggleTerminalPanel:), @"`", .modifierFlags = NSEventModifierFlagControl },
 				} },
-				{ @"Show Project Changes", @selector(showProjectChanges:) },
 				{ @"Show HTML Output",       @selector(toggleHTMLOutput:),     @"h", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl },
 				{ @"Show Line Numbers",      @selector(toggleLineNumbers:),    @"l", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption },
 				{ /* -------- */ },

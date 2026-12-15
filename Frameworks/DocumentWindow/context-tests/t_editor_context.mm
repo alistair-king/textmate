@@ -6,7 +6,6 @@
 #import "../src/EditorLanguageIntelligence.h"
 #import "../src/EditorContextChanges.h"
 #import "../src/BufferEditProposal.h"
-#import "../src/ProjectChangesWindowController.h"
 #import <selection/selection.h>
 #import <document/OakDocument Private.h>
 #import "../src/TerminalPanelViewController.h"
@@ -959,73 +958,6 @@ void test_editor_context_move_terminal_to_folder ()
     });
     [NSFileManager.defaultManager removeItemAtPath:folder error:nil];
 }
-
-void test_project_changes_unsaved_snapshot_and_navigation ()
-{
-    NSString* directory = [@"/tmp/textmate-changes-buffer-" stringByAppendingString:NSUUID.UUID.UUIDString];
-    OAK_ASSERT([NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil]);
-    NSString* path = [directory stringByAppendingPathComponent:@"buffer.txt"];
-    OAK_ASSERT([@"saved text\n" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
-    NSTask* git = [[NSTask alloc] init];
-    git.executableURL = [NSURL fileURLWithPath:@"/usr/bin/git"];
-    git.arguments = @[@"-C", directory, @"init", @"--quiet"];
-    OAK_ASSERT([git launchAndReturnError:nil]); [git waitUntilExit];
-    OAK_ASSERT(git.terminationStatus == 0);
-    __block OakDocument* document;
-    __block ProjectChangesBuffer* buffer;
-    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        [NSApplication sharedApplication];
-        document = [OakDocument documentWithPath:path];
-        document.fileType = @"text.plain";
-        [document loadModalForWindow:nil completionHandler:^(OakDocumentIOResult status, NSString*, oak::uuid_t const&){
-            OAK_ASSERT(status == OakDocumentIOResultSuccess); dispatch_semaphore_signal(ready);
-        }];
-    });
-    OAK_ASSERT(dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)) == 0);
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        document.content = @"unsaved 😀\n";
-        buffer = [ProjectChangesBuffer captureDocument:document];
-        document.content = @"later typing\n";
-    });
-    NSDictionary* buffers = @{ path: buffer };
-    NSDictionary* snapshot = ProjectChangesSnapshot(directory, buffers);
-    OAK_ASSERT(!snapshot[@"error"] && [snapshot[@"files"] count] == 1);
-    NSDictionary* file = snapshot[@"files"][0];
-    OAK_ASSERT([file[@"unsaved"] boolValue]);
-    NSDictionary* diff = ProjectChangesDiff(snapshot, file, buffers);
-    OAK_ASSERT([diff[@"text"] containsString:@"+unsaved 😀"]);
-    OAK_ASSERT(![diff[@"text"] containsString:@"later typing"]);
-    OAK_ASSERT([[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] isEqual:@"saved text\n"]);
-    __block ProjectChangesWindowController* review;
-    __block BOOL opened = NO;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        review = [[ProjectChangesWindowController alloc] initWithDirectory:directory buffers:^NSDictionary*{ return buffers; } openFile:^(NSString* openedPath, NSUInteger line){
-            opened = [openedPath.lastPathComponent isEqual:@"buffer.txt"] && line == 1;
-        }];
-        [review showWindow:nil];
-    });
-    __block BOOL loaded = NO;
-    for(int i = 0; i < 300; ++i) {
-        dispatch_sync(dispatch_get_main_queue(), ^{
-            loaded = [[review valueForKey:@"files"] count] == 1 && ![[review valueForKey:@"loadingDiff"] boolValue] && [review valueForKey:@"displayedDiff"] != nil;
-        });
-        if(loaded) break;
-        usleep(10000);
-    }
-    OAK_ASSERT(loaded);
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        OAK_ASSERT([[review valueForKey:@"diffView"] string] != nil);
-        OAK_ASSERT([[[review valueForKey:@"diffView"] string] containsString:@"+unsaved 😀"]);
-        NSButton* open = [review valueForKey:@"openButton"];
-        OAK_ASSERT(open.enabled);
-        [open performClick:nil];
-        OAK_ASSERT(opened);
-        [review close]; [document close];
-    });
-    OAK_ASSERT([NSFileManager.defaultManager removeItemAtPath:directory error:nil]);
-}
-
 
 void test_editor_language_normalization_bounds_and_server_data ()
 {

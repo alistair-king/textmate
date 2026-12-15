@@ -7,7 +7,6 @@
 #import "EditorLanguageIntelligence.h"
 #import "EditorContextChanges.h"
 #import "BufferEditProposal.h"
-#import "ProjectChangesWindowController.h"
 #import <selection/selection.h>
 #import <EditorContextProtocol.h>
 #import <document/OakDocument Private.h>
@@ -118,7 +117,6 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 @property (nonatomic) EditReviewWindowController* editReviewController;
 @property (nonatomic) NSMutableDictionary<NSString*, BufferEditProposal*>* editProposals;
 @property (nonatomic) NSMutableArray<NSString*>* editProposalOrder;
-@property (nonatomic) ProjectChangesWindowController* projectChangesController;
 @property (nonatomic) NSUInteger editorNavigationGeneration;
 @property (nonatomic) EditorContextChanges* editorChanges;
 @property (nonatomic) EditorLanguageIntelligence* languageIntelligence;
@@ -756,8 +754,6 @@ static NSDictionary* ContextDocument(OakDocument* document)
 {
 	[self.editReviewController close];
 	self.editReviewController = nil;
-	[self.projectChangesController close];
-	self.projectChangesController = nil;
 	[self.terminalPanelController stopTerminal];
 	if((([self.window styleMask] & NSWindowStyleMaskFullScreen) != NSWindowStyleMaskFullScreen) && !self.window.isZoomed)
 		[NSUserDefaults.standardUserDefaults setObject:NSStringFromRect([self windowFrame]) forKey:@"DocumentControllerWindowFrame"];
@@ -2599,24 +2595,6 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		[self.terminalPanelController focusTerminal];
 	}
 	[[self class] scheduleSessionBackup:self];
-}
-
-- (IBAction)showProjectChanges:(id)sender
-{
-	if(!self.projectChangesController) {
-		__weak DocumentWindowController* weakSelf = self;
-		self.projectChangesController = [[ProjectChangesWindowController alloc] initWithDirectory:self.projectPath ?: self.terminalStartDirectory buffers:^NSDictionary*{
-			NSMutableDictionary* buffers = [NSMutableDictionary dictionary];
-			for(OakDocument* document in weakSelf.documents)
-				if(document.path && document.isLoaded && document.isDocumentEdited)
-					buffers[document.path.stringByStandardizingPath] = [ProjectChangesBuffer captureDocument:document];
-			return buffers;
-		} openFile:^(NSString* path, NSUInteger line){
-			[weakSelf openItems:@[@{ @"path": path, @"selectionString": [NSString stringWithFormat:@"%lu:1", (unsigned long)line] }] closingOtherTabs:NO activate:YES];
-		}];
-	}
-	self.projectChangesController.directory = self.projectPath ?: self.terminalStartDirectory;
-	[self.projectChangesController showWindow:sender];
 }
 
 - (IBAction)toggleFileBrowser:(id)sender    { self.fileBrowserVisible = !self.fileBrowserVisible; }
