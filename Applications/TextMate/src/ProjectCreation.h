@@ -23,9 +23,21 @@ NSString* ProjectCreationWorktreeContainer (NSString* mainCheckout);
 // Clones remoteURL (or runs git init when it is empty) into parent/name using
 // the given layout. Returns the checkout to open; nothing is left behind on failure.
 NSString* ProjectCreationCreate (NSString* parent, NSString* name, ProjectCreationLayout layout, NSString* remoteURL, NSString* git, NSError** error);
-// Adds a worktree for branch beside mainCheckout. An existing local or
-// origin branch is checked out; otherwise the branch starts at mainCheckout's HEAD.
-NSString* ProjectCreationAddWorktree (NSString* mainCheckout, NSString* branch, NSString* git, NSError** error);
+// ProjectCreationAddWorktree's error code when origin can't be reached; the
+// caller may try again without fetching.
+extern NSInteger const kProjectCreationOriginUnreachable;
+
+// Adds a worktree for branch beside mainCheckout and returns it. A worktree
+// that already has the branch is returned as is (an error if its folder is missing). Otherwise a local branch is
+// checked out; failing that, with `fetch` the branch is looked up on origin
+// and fetched and tracked if it's there (an unreachable origin is an error,
+// never a new branch); without `fetch`, an already fetched origin branch is
+// tracked. Anything else starts a new branch at mainCheckout's HEAD.
+NSString* ProjectCreationAddWorktree (NSString* mainCheckout, NSString* branch, BOOL fetch, NSString* git, NSError** error);
+// The repository's worktrees, main checkout first, from git worktree list:
+// { path, branch (short name; absent when detached), locked, missing (BOOLs) },
+// missing when the folder doesn't exist.
+NSArray<NSDictionary*>* ProjectCreationListWorktrees (NSString* checkout, NSString* git, NSError** error);
 // Whether the worktree has uncommitted changes, untracked files included
 // (ignored files are not). NO with `error` when Git can't tell.
 BOOL ProjectCreationWorktreeHasChanges (NSString* worktree, NSString* git, BOOL* hasChanges, NSError** error);

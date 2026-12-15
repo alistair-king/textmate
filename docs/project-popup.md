@@ -23,7 +23,7 @@ each worktree beside it, every one in a folder of its own:
 
 The list of projects is fixed: a folder becomes a project only when you make it
 one, so opening other folders doesn't add to it. **New Project…** (with
-Worktrees) registers the project it creates. **File → Add Project…** (also in
+Worktrees) registers the project it creates. **Projects → Add Project…** (also in
 the popup's **…** menu, and as **Add as Project…** on a recent folder) registers
 an existing one: choose the project's folder, or any folder inside one of its
 worktrees if the project is already marked. A folder holding several
@@ -50,8 +50,15 @@ example on a disk that isn't mounted, is left out until the folder is back.
 Right-click a project or one of its worktrees for:
 
 - **New Worktree…**: a branch checked out in a new folder beside the main
-  checkout, named after the branch. An existing local or `origin` branch is
-  used; otherwise the branch starts at the main checkout's current commit.
+  checkout, named after the branch. If the branch already has a worktree, that
+  opens instead. A local branch is used as is; otherwise TextMate asks
+  `origin` for it and, if it's there, fetches it and tracks it (a single-branch
+  clone's fetch configuration gains the branch). A branch `origin` doesn't
+  have starts at the main checkout's current commit. Git's prompts are off, so
+  fetching needs an SSH agent key or an HTTPS credential helper. If `origin`
+  can't be reached, nothing is created: TextMate says so and offers **Create
+  Without Fetching**, which uses a copy of the branch fetched earlier or
+  starts a new one.
 - **Remove Worktree…** (any worktree but the main checkout): deletes its folder
   with `git worktree remove`; its branch is kept. It's refused while a document
   from the worktree has unsaved changes in any window, and Git refuses a locked
@@ -83,6 +90,28 @@ project that already has worktrees beside it (add its folder instead). Close
 terminals and other apps working in the folder first: their working directory
 moves with it. If a step fails, the earlier steps are undone and the clone is
 left as it was.
+
+## Projects menu
+
+The **Projects** menu acts on the project of the frontmost window:
+
+- **New Project…** and **Add Project…**, as above.
+- **New Worktree…**, as in the popup.
+- **Open Worktree ▸** lists the project's worktrees (branch, and folder when
+  it differs), the front window's ticked. Choosing one brings its window
+  forward or opens it. A missing worktree is listed but can't be chosen.
+- **Remove Worktree ▸** lists the worktrees other than the main checkout and
+  removes the one you choose, as in the popup. Locked and missing ones are
+  listed but can't be chosen.
+- **Compare To ▸** (shown when there's another worktree) and **Repository
+  History**: see [Compare](compare.md) and [History](history.md).
+
+Without a registered project in front, New Worktree… is disabled and the
+submenus say so; **Add Project…** makes a project of a folder.
+
+These replace the Git bundle's Worktrees commands (List, Open, Create and
+Open, and Remove Worktree), which worked in any checkout but couldn't see
+TextMate's windows or unsaved documents.
 
 ## Recent Folders
 

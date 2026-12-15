@@ -129,8 +129,6 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 						{ @"Clear Menu", @selector(clearRecentDocuments:) },
 					}
 				},
-				{ @"New Project…",            @selector(newProject:)                       },
-				{ @"Add Project…",            @selector(addProject:)                       },
 				{ /* -------- */ },
 				{ @"Close",                   @selector(performClose:),             @"w"   },
 				{ @"Close Window",            @selector(performCloseWindow:),       @"W"   },
@@ -308,6 +306,19 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Customize Touch Bar…",   @selector(toggleTouchBarCustomizationPalette:) },
 			}
 		},
+		{ @"Projects",
+			.submenu = {
+				{ @"New Project…",    @selector(newProject:)  },
+				{ @"Add Project…",    @selector(addProject:)  },
+				{ /* -------- */ },
+				{ @"New Worktree…",   @selector(newWorktree:) },
+				{ @"Open Worktree",   .delegate = [MBMenuDelegate delegateUsingSelector:@selector(updateOpenWorktreeMenu:)]   },
+				{ @"Remove Worktree", .delegate = [MBMenuDelegate delegateUsingSelector:@selector(updateRemoveWorktreeMenu:)] },
+				{ /* -------- */ },
+				{ @"Compare To",         .delegate = WorktreeCompareMenu.sharedInstance, .hidden = YES, .ref = &compareToMenuItem },
+				{ @"Repository History", @selector(openRepositoryHistory:) },
+			}
+		},
 		{ @"Navigate",
 			.submenu = {
 				{ @"Command Palette…", @selector(showCommandPalette:), @"P", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagShift },
@@ -368,8 +379,6 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Format Code / Selection",              @selector(lspFormatDocument:) },
 				{ /* -------- */ },
 				{ @"Filter Through Command…",              @selector(orderFrontRunCommandWindow:), @"|" },
-				{ @"Compare To",                           .delegate = WorktreeCompareMenu.sharedInstance, .hidden = YES, .ref = &compareToMenuItem },
-				{ @"Repository History",                   @selector(openRepositoryHistory:)            },
 				{ /* -------- */ },
 				{ @"LSP",
 					.submenu = {
@@ -832,6 +841,10 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 		{
 			enabled = NO;
 		}
+	}
+	else if([item action] == @selector(newWorktree:))
+	{
+		enabled = [self frontProject] != nil;
 	}
 	else if([item action] == @selector(orderFrontGoToLinePanel:))
 	{
