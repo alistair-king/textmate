@@ -21,6 +21,18 @@ static NSString* Git(NSString* executable, NSString* directory, NSArray* argumen
 	return [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
+// Whether a Git command succeeds (for expected failures, which Git() treats as fatal).
+static BOOL RunsQuietly(NSString* executable, NSString* directory, NSArray* arguments)
+{
+	NSTask* task = [NSTask new];
+	task.executableURL = [NSURL fileURLWithPath:executable];
+	task.arguments = [@[@"-C", directory] arrayByAddingObjectsFromArray:arguments];
+	task.standardOutput = task.standardError = NSFileHandle.fileHandleWithNullDevice;
+	Check([task launchAndReturnError:nil], @"Could not run fixture Git");
+	[task waitUntilExit];
+	return task.terminationStatus == 0;
+}
+
 static NSString* RealPath(NSString* path)
 {
 	char buffer[PATH_MAX];
@@ -68,19 +80,20 @@ int main(int argc, char const* argv[])
 		Check([ProjectCreationImportPath(main) isEqual:main], @"Importing a checkout opens it");
 
 		// New worktrees go beside the main checkout.
-		NSString* feature = ProjectCreationAddWorktree(main, @"feature/x", git, &error);
+		NSString* feature = ProjectCreationAddWorktree(main, @"feature/x", YES, git, &error);
 		Check([feature isEqual:[project stringByAppendingPathComponent:@"feature-x"]], [@"New branch worktree: " stringByAppendingString:feature ?: error.localizedDescription]);
 		Check([Git(git, feature, @[@"rev-parse", @"--abbrev-ref", @"HEAD"]) isEqual:@"feature/x"], @"New branch is checked out");
 		Check([Git(git, feature, @[@"rev-parse", @"HEAD"]) isEqual:Git(git, main, @[@"rev-parse", @"HEAD"])], @"New branch starts at the main checkout");
-		NSString* topic = ProjectCreationAddWorktree(main, @"topic", git, &error);
+		NSString* topic = ProjectCreationAddWorktree(main, @"topic", YES, git, &error);
 		Check(topic != nil, [@"Remote branch worktree: " stringByAppendingString:error.localizedDescription ?: @""]);
 		Check([Git(git, topic, @[@"rev-parse", @"--abbrev-ref", @"@{upstream}"]) isEqual:@"origin/topic"], @"Remote branches are tracked");
 		Check([ProjectCreationImportPath(project) isEqual:main], @"Linked worktrees do not confuse importing");
 		error = nil;
-		Check(ProjectCreationAddWorktree(main, @"feature/x", git, &error) == nil && error, @"An existing worktree folder is not reused");
+		NSString* again = ProjectCreationAddWorktree(main, @"feature/x", YES, git, &error);
+		Check([RealPath(again) isEqual:RealPath(feature)], @"A branch that already has a worktree returns it");
 		error = nil;
-		Check(ProjectCreationAddWorktree(main, @"bad..name", git, &error) == nil && error, @"Invalid branch names are rejected");
-		Check(ProjectCreationAddWorktree(main, @"-f", git, nil) == nil, @"Branch names cannot be options");
+		Check(ProjectCreationAddWorktree(main, @"bad..name", YES, git, &error) == nil && error, @"Invalid branch names are rejected");
+		Check(ProjectCreationAddWorktree(main, @"-f", YES, git, nil) == nil, @"Branch names cannot be options");
 
 		// Converting a plain clone: clone/ becomes clone/<branch>/, its worktrees
 		// (beside it, and nested inside it) still work, untracked files move too.
@@ -135,6 +148,67 @@ int main(int argc, char const* argv[])
 		Check([rewritten[@"documents"][0][@"path"] isEqual:[converted stringByAppendingPathComponent:@"a.txt"]] && [rewritten[@"documents"][1][@"path"] isEqual:@"/elsewhere/b.txt"], @"Document paths below it are rewritten, others kept");
 		Check([rewritten[@"fileBrowserURL"] isEqual:[NSURL fileURLWithPath:[converted stringByAppendingPathComponent:@"src"] isDirectory:YES].absoluteString], @"File URLs are rewritten");
 		Check([rewritten[@"sibling"] isEqual:state[@"sibling"]], @"A folder sharing the name's prefix is kept");
+
+		// Fetching from origin. A branch pushed after the clone is found and
+		// tracked; origin's fetch configuration is widened when narrowed.
+		NSString* fetchMain = ProjectCreationCreate(parent, @"fetching", ProjectCreationLayoutWorktrees, source, git, &error);
+		Check(fetchMain != nil, [@"Fetch fixture: " stringByAppendingString:error.localizedDescription ?: @""]);
+		Git(git, source, @[@"branch", @"later"]);
+		Check(!RunsQuietly(git, fetchMain, @[@"rev-parse", @"--verify", @"--quiet", @"refs/remotes/origin/later"]), @"The fixture's branch isn't fetched yet");
+		NSString* later = ProjectCreationAddWorktree(fetchMain, @"later", YES, git, &error);
+		Check(later != nil, [@"Pushed-later branch: " stringByAppendingString:error.localizedDescription ?: @""]);
+		Check([Git(git, later, @[@"rev-parse", @"--abbrev-ref", @"@{upstream}"]) isEqual:@"origin/later"], @"A branch fetched from origin is tracked");
+
+		Git(git, fetchMain, @[@"config", @"--replace-all", @"remote.origin.fetch", @"+refs/heads/trunk:refs/remotes/origin/trunk"]);
+		Git(git, source, @[@"branch", @"narrow"]);
+		NSString* narrow = ProjectCreationAddWorktree(fetchMain, @"narrow", YES, git, &error);
+		Check([Git(git, narrow, @[@"rev-parse", @"--abbrev-ref", @"@{upstream}"]) isEqual:@"origin/narrow"], @"A single-branch clone can track a fetched branch");
+		Check([Git(git, fetchMain, @[@"config", @"--get-all", @"remote.origin.fetch"]) containsString:@"refs/heads/narrow:refs/remotes/origin/narrow"], @"Its fetch configuration gains the branch");
+
+		Git(git, fetchMain, @[@"config", @"--add", @"remote.origin.fetch", @"^refs/heads/private/*"]);
+		Git(git, source, @[@"branch", @"private/x"]);
+		error = nil;
+		Check(ProjectCreationAddWorktree(fetchMain, @"private/x", YES, git, &error) == nil && [error.localizedDescription containsString:@"excludes"], @"A branch excluded by a negative refspec is refused");
+
+		NSString* fresh2 = ProjectCreationAddWorktree(fetchMain, @"brand-new", YES, git, &error);
+		Check(fresh2 && !RunsQuietly(git, fresh2, @[@"rev-parse", @"--abbrev-ref", @"@{upstream}"]), @"A branch origin doesn't have starts locally, untracked");
+
+		// An unreachable origin is reported, never turned into a new branch;
+		// without fetching, the branch starts locally.
+		Git(git, fetchMain, @[@"remote", @"set-url", @"origin", [temporary stringByAppendingPathComponent:@"gone"]]);
+		error = nil;
+		Check(ProjectCreationAddWorktree(fetchMain, @"offline", YES, git, &error) == nil && error.code == kProjectCreationOriginUnreachable, @"An unreachable origin is an error");
+		Check(![fm fileExistsAtPath:[fetchMain.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"offline"]], @"Nothing is created when origin is unreachable");
+		Check(!RunsQuietly(git, fetchMain, @[@"rev-parse", @"--verify", @"--quiet", @"refs/heads/offline"]), @"No branch is created when origin is unreachable");
+		Check(ProjectCreationAddWorktree(fetchMain, @"offline", NO, git, &error) != nil, @"Without fetching, the branch starts locally");
+
+		// Listing: main checkout first, branches, detached, locked and missing.
+		Git(git, fetchMain, @[@"worktree", @"add", @"--detach", [fetchMain.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"detached"], @"HEAD"]);
+		Git(git, fetchMain, @[@"worktree", @"lock", later]);
+		[fm removeItemAtPath:narrow error:nil];
+		NSArray* listed = ProjectCreationListWorktrees(fetchMain, git, &error);
+		NSMutableDictionary* byName = [NSMutableDictionary dictionary];
+		for(NSDictionary* worktree in listed)
+			byName[[worktree[@"path"] lastPathComponent]] = worktree;
+		Check(listed.count == 6 && [[listed[0][@"path"] lastPathComponent] isEqual:@"trunk"] && [listed[0][@"branch"] isEqual:@"trunk"], @"The main checkout is listed first with its branch");
+		Check(byName[@"detached"] && byName[@"detached"][@"branch"] == nil, @"A detached worktree has no branch");
+		Check([byName[@"later"][@"locked"] boolValue] && ![byName[@"later"][@"missing"] boolValue], @"A locked worktree is marked locked");
+		Check([byName[@"narrow"][@"missing"] boolValue], @"A deleted worktree is marked missing");
+
+		// A locked worktree whose folder is gone is missing (Git doesn't mark it
+		// prunable), and New Worktree reports it rather than returning it.
+		[fm moveItemAtPath:later toPath:[later stringByAppendingString:@"-away"] error:nil];
+		for(NSDictionary* worktree in ProjectCreationListWorktrees(fetchMain, git, &error))
+		{
+			if([[worktree[@"path"] lastPathComponent] isEqual:@"later"])
+				Check([worktree[@"locked"] boolValue] && [worktree[@"missing"] boolValue], @"A locked worktree whose folder is gone is missing");
+		}
+		error = nil;
+		Check(ProjectCreationAddWorktree(fetchMain, @"later", YES, git, &error) == nil && [error.localizedDescription containsString:@"missing"], @"A branch whose worktree is missing is reported, not returned");
+		error = nil;
+		Check(ProjectCreationAddWorktree(fetchMain, @"narrow", YES, git, &error) == nil && [error.localizedDescription containsString:@"missing"], @"Also when the missing worktree isn't locked");
+		[fm moveItemAtPath:[later stringByAppendingString:@"-away"] toPath:later error:nil];
+		Git(git, fetchMain, @[@"worktree", @"unlock", later]);
 
 		// Single checkout layout from git init.
 		NSString* plain = ProjectCreationCreate(parent, @"plain", ProjectCreationLayoutPlain, @"", git, &error);

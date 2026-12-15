@@ -79,7 +79,7 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   Recent Folders only.
 - [ ] **Rename and remove.** Right-click a project's worktree: Rename Project…
   changes its heading only; Remove Project takes it off the list and leaves its
-  folders; File → Add Project… on its folder adds it back.
+  folders; Projects → Add Project… on its folder adds it back.
 - [ ] **Add Project.** Add Project… on a folder of several repositories, and
   on a plain clone: each is refused with a reason. On a recent folder that
   holds a main checkout: it moves up into the projects.
@@ -101,6 +101,16 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   window comes forward; with none open, its last-used worktree opens.
 - [ ] **New Project.** New Project… with Worktrees: the new project is listed
   at once.
+- [ ] **Projects menu.** In a project's window: Projects ▸ Open Worktree
+  lists its worktrees with this one ticked, and choosing another opens it;
+  Remove Worktree lists all but the main checkout. In a window that isn't a
+  project, New Worktree… is disabled and both submenus say "No Project in
+  Front".
+- [ ] **New Worktree fetches.** Push a new branch to the project's `origin`
+  from another clone, then New Worktree… with its name: it's created
+  tracking `origin/<branch>`. With the network off, a branch that isn't local
+  offers Create Without Fetching; a branch that already has a worktree opens
+  it.
 - [ ] **Stays up without windows.** Close every window: the popup appears.
   Click the desktop, switch to another app and back: it is still there.
   Escape closes it.
@@ -111,7 +121,7 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
 
 ## History
 
-- [ ] **Menu item.** In a project in a Git repository, **Window → Repository
+- [ ] **Menu item.** In a project in a Git repository, **Projects → Repository
   History**: History opens on that repository; choosing it again brings the
   same window to the front.
 - [ ] **Graph.** Lines are continuous and curve at branches and merges; merges

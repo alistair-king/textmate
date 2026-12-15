@@ -4,7 +4,7 @@ Compare shows the differences between two folders, usually two Git worktrees of 
 
 ## Opening a comparison
 
-When the project in the front window belongs to a Git repository with more than one worktree, **Text → Compare To** lists the other worktrees by folder name and branch. Choose one to compare it with the project's worktree. The project's worktree is always on the left, and the comparison opens on the project's folder within it. The menu item is hidden when there is no other worktree. TextMate notices worktrees being added or removed (including from its own terminal), when the project changes, and when TextMate becomes active.
+When the project in the front window belongs to a Git repository with more than one worktree, **Projects → Compare To** lists the other worktrees by folder name and branch. Choose one to compare it with the project's worktree. The project's worktree is always on the left, and the comparison opens on the project's folder within it. The menu item is hidden when there is no other worktree. TextMate notices worktrees being added or removed (including from its own terminal), when the project changes, and when TextMate becomes active.
 
 From the command line, run `tm-compare <left-folder> <right-folder>`, optionally with `--focus <relative-path>` to open on a folder inside them. Any two folders can be compared; without Git, every file in them is listed. Comparing the same pair again brings its window to the front.
 

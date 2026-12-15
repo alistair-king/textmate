@@ -51,6 +51,8 @@
 - (void)addProjectForFolder:(NSString*)folder;
 - (NSString*)worktreeToOpenInProject:(NSString*)container;
 - (void)removeWorktree:(NSString*)worktree inProject:(NSString*)container;
+- (NSString*)frontProject; // registered container of the frontmost window's folder, or nil
+- (IBAction)newWorktree:(id)sender;
 - (void)newWorktreeForRepository:(NSString*)repositoryPath projectName:(NSString*)projectName;
 @end
 

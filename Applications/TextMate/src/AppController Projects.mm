@@ -55,7 +55,8 @@ static void RegisterContainerOf (NSString* checkout)
 
 // Runs work on a worker thread behind a small progress window, then opens the
 // returned folder as a project or reports the failure.
-static void RunProjectTask (NSString* progressText, NSString* failureText, NSString* (^work)(NSError**), void (^succeeded)(NSString*) = nil)
+// `failed` may handle an error itself (returning YES) instead of the alert.
+static void RunProjectTask (NSString* progressText, NSString* failureText, NSString* (^work)(NSError**), void (^succeeded)(NSString*) = nil, BOOL (^failed)(NSError*) = nil)
 {
 	NSProgressIndicator* spinner = [NSProgressIndicator new];
 	spinner.style = NSProgressIndicatorStyleSpinning;
@@ -87,7 +88,7 @@ static void RunProjectTask (NSString* progressText, NSString* failureText, NSStr
 				RegisterContainerOf(path);
 				OakOpenDocuments(@[ path ]);
 			}
-			else
+			else if(!failed || !failed(error))
 				ShowError(failureText, error.localizedDescription);
 		});
 	});
@@ -425,7 +426,7 @@ static NSView* CreateForm (NSArray<NSArray<NSView*>*>* rows)
 	{
 		NSAlert* alert = [NSAlert new];
 		alert.messageText     = [NSString stringWithFormat:@"New Worktree in “%@”", projectName];
-		alert.informativeText = [NSString stringWithFormat:@"The branch is checked out in %@/, in a folder named after it. An existing local or origin branch is used; otherwise a new branch starts from the main checkout’s current commit.", container];
+		alert.informativeText = [NSString stringWithFormat:@"The branch is checked out in %@/, in a folder named after it. If it already has a worktree, that opens. A local branch is used; otherwise it’s fetched from origin if it’s there, or starts as a new branch from the main checkout’s current commit.", container];
 		alert.accessoryView   = form;
 		[alert addButtonWithTitle:@"Create"];
 		[alert addButtonWithTitle:@"Cancel"];
@@ -440,8 +441,152 @@ static NSView* CreateForm (NSArray<NSArray<NSView*>*>* rows)
 		ShowError(@"The worktree could not be created.", @"Enter a branch name.");
 	}
 
+	[self addWorktreeForBranch:branch inRepository:repositoryPath fetch:YES git:git];
+}
+
+// With origin unreachable, offers to go on without fetching: an origin
+// branch fetched earlier is used, otherwise a new branch starts locally.
+- (void)addWorktreeForBranch:(NSString*)branch inRepository:(NSString*)repositoryPath fetch:(BOOL)fetch git:(NSString*)git
+{
 	RunProjectTask([NSString stringWithFormat:@"Creating worktree “%@”…", branch], @"The worktree could not be created.", ^NSString*(NSError** error){
-		return ProjectCreationAddWorktree(repositoryPath, branch, git, error);
+		return ProjectCreationAddWorktree(repositoryPath, branch, fetch, git, error);
+	}, nil, ^BOOL(NSError* error){
+		if(error.code != kProjectCreationOriginUnreachable)
+			return NO;
+		NSAlert* alert = [NSAlert new];
+		alert.messageText     = @"origin couldn’t be reached.";
+		alert.informativeText = [NSString stringWithFormat:@"%@\n\nWithout fetching, “%@” is used if it was fetched from origin before; otherwise it starts as a new branch from the main checkout’s current commit.", error.localizedDescription, branch];
+		[alert addButtonWithTitle:@"Create Without Fetching"];
+		[alert addButtonWithTitle:@"Cancel"];
+		if([alert runModal] == NSAlertFirstButtonReturn)
+			[self addWorktreeForBranch:branch inRepository:repositoryPath fetch:NO git:git];
+		return YES;
 	});
+}
+
+// ==================
+// = Projects menu =
+// ==================
+
+// The frontmost document window's folder, canonical, or nil.
+static NSString* FrontWindowFolder ()
+{
+	for(NSWindow* window in NSApp.orderedWindows)
+	{
+		if([window.delegate isKindOfClass:DocumentWindowController.class])
+			return CommandPaletteCanonicalPath([(DocumentWindowController*)window.delegate projectPath]);
+	}
+	return nil;
+}
+
+- (NSString*)frontProject
+{
+	NSString* folder = FrontWindowFolder();
+	return folder ? [ProjectRegistry.sharedRegistry containerOfPath:folder] : nil;
+}
+
+- (IBAction)newWorktree:(id)sender
+{
+	if(NSString* container = [self frontProject])
+	{
+		if(NSString* mainCheckout = ProjectRegistryMainCheckout(container))
+			[self newWorktreeForRepository:mainCheckout projectName:container.lastPathComponent];
+	}
+}
+
+// The front project's worktrees that belong to it (its main checkout and the
+// folders beside it), main checkout first; nil with a menu message otherwise.
+- (NSArray<NSDictionary*>*)frontProjectWorktrees:(NSString**)container message:(NSString**)message
+{
+	NSString* git = GitExecutable();
+	*container = [self frontProject];
+	NSString* mainCheckout = *container ? ProjectRegistryMainCheckout(*container) : nil;
+	if(!git || !mainCheckout)
+	{
+		*message = !*container ? @"No Project in Front" : (git ? @"No Main Checkout" : @"Git Not Found");
+		return nil;
+	}
+	NSError* error;
+	NSArray* worktrees = ProjectCreationListWorktrees(mainCheckout, git, &error);
+	if(!worktrees)
+	{
+		*message = @"Worktrees Unavailable";
+		return nil;
+	}
+	NSString* canonicalContainer = CommandPaletteCanonicalPath(*container);
+	NSMutableArray* res = [NSMutableArray array];
+	for(NSDictionary* worktree in worktrees)
+	{
+		if([CommandPaletteCanonicalPath([worktree[@"path"] stringByDeletingLastPathComponent]) isEqual:canonicalContainer])
+			[res addObject:worktree];
+	}
+	return res;
+}
+
+static NSMenuItem* WorktreeMenuItem (NSDictionary* worktree, SEL action, NSString* note)
+{
+	NSString* path   = worktree[@"path"];
+	NSString* branch = worktree[@"branch"] ?: @"detached";
+	NSString* title  = [branch isEqualToString:path.lastPathComponent] ? branch : [NSString stringWithFormat:@"%@ — %@", branch, path.lastPathComponent];
+	NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:note ? [NSString stringWithFormat:@"%@ (%@)", title, note] : title action:note ? NULL : action keyEquivalent:@""];
+	item.toolTip = path.stringByAbbreviatingWithTildeInPath;
+	return item;
+}
+
+static void AddMenuMessage (NSMenu* menu, NSString* message)
+{
+	[menu addItemWithTitle:message action:NULL keyEquivalent:@""];
+}
+
+- (void)updateOpenWorktreeMenu:(NSMenu*)aMenu
+{
+	NSString* container;
+	NSString* message;
+	NSArray* worktrees = [self frontProjectWorktrees:&container message:&message];
+	if(!worktrees)
+		return AddMenuMessage(aMenu, message);
+
+	NSString* front = FrontWindowFolder();
+	for(NSDictionary* worktree in worktrees)
+	{
+		NSMenuItem* item = WorktreeMenuItem(worktree, @selector(openWorktreeFromMenu:), [worktree[@"missing"] boolValue] ? @"missing" : nil);
+		item.target = self;
+		item.representedObject = worktree[@"path"];
+		NSString* path = CommandPaletteCanonicalPath(worktree[@"path"]);
+		if(front && ([front isEqual:path] || [front hasPrefix:[path stringByAppendingString:@"/"]]))
+			item.state = NSControlStateValueOn;
+		[aMenu addItem:item];
+	}
+}
+
+- (void)updateRemoveWorktreeMenu:(NSMenu*)aMenu
+{
+	NSString* container;
+	NSString* message;
+	NSArray* worktrees = [self frontProjectWorktrees:&container message:&message];
+	if(!worktrees)
+		return AddMenuMessage(aMenu, message);
+	if(worktrees.count < 2)
+		return AddMenuMessage(aMenu, @"No Other Worktrees");
+
+	for(NSDictionary* worktree in [worktrees subarrayWithRange:NSMakeRange(1, worktrees.count - 1)]) // not the main checkout
+	{
+		NSString* note = [worktree[@"locked"] boolValue] ? @"locked" : ([worktree[@"missing"] boolValue] ? @"missing" : nil);
+		NSMenuItem* item = WorktreeMenuItem(worktree, @selector(removeWorktreeFromMenu:), note);
+		item.target = self;
+		item.representedObject = @[ worktree[@"path"], container ];
+		[aMenu addItem:item];
+	}
+}
+
+- (void)openWorktreeFromMenu:(NSMenuItem*)sender
+{
+	OakOpenDocuments(@[ sender.representedObject ]);
+}
+
+- (void)removeWorktreeFromMenu:(NSMenuItem*)sender
+{
+	NSArray* pathAndContainer = sender.representedObject;
+	[self removeWorktree:pathAndContainer[0] inProject:pathAndContainer[1]];
 }
 @end

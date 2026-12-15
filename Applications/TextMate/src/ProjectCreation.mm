@@ -1,7 +1,9 @@
 #import "ProjectCreation.h"
 #include <unistd.h>
+#include <fnmatch.h>
 
 NSString* const kProjectCreationLayoutConfigKey = @"textmate.layout";
+NSInteger const kProjectCreationOriginUnreachable = 2;
 
 static NSError* Failure (NSString* message)
 {
@@ -153,13 +155,102 @@ NSString* ProjectCreationCreate (NSString* parent, NSString* name, ProjectCreati
 	return checkout;
 }
 
-NSString* ProjectCreationAddWorktree (NSString* mainCheckout, NSString* branch, NSString* git, NSError** error)
+NSArray<NSDictionary*>* ProjectCreationListWorktrees (NSString* checkout, NSString* git, NSError** error)
+{
+	NSString* output;
+	if(!RunGit(git, checkout, @[ @"worktree", @"list", @"--porcelain", @"-z" ], &output, error))
+		return nil;
+
+	// Records are NUL-separated "key value" fields, each record ending in an empty field.
+	NSMutableArray* res = [NSMutableArray array];
+	NSMutableDictionary* entry = nil;
+	for(NSString* field in [output componentsSeparatedByString:@"\0"])
+	{
+		NSRange space = [field rangeOfString:@" "];
+		NSString* key   = space.location == NSNotFound ? field : [field substringToIndex:space.location];
+		NSString* value = space.location == NSNotFound ? nil : [field substringFromIndex:NSMaxRange(space)];
+		// Missing means the folder is gone: Git doesn't mark a locked worktree
+		// prunable even then, so its marker isn't used.
+		BOOL isDirectory = NO;
+		if([key isEqualToString:@"worktree"])
+			[res addObject:(entry = [NSMutableDictionary dictionaryWithDictionary:@{ @"path": value, @"locked": @NO, @"missing": @(![NSFileManager.defaultManager fileExistsAtPath:value isDirectory:&isDirectory] || !isDirectory) }])];
+		else if([key isEqualToString:@"branch"] && [value hasPrefix:@"refs/heads/"])
+			entry[@"branch"] = [value substringFromIndex:11];
+		else if([key isEqualToString:@"locked"])
+			entry[@"locked"] = @YES;
+	}
+	return res;
+}
+
+// Whether origin's fetch configuration (git refspec globs, where * spans
+// slashes) leaves branch out with a negative refspec; then it can't be tracked.
+static BOOL OriginExcludesBranch (NSArray<NSString*>* refspecs, NSString* branch)
+{
+	NSString* ref = [@"refs/heads/" stringByAppendingString:branch];
+	for(NSString* refspec in refspecs)
+	{
+		if([refspec hasPrefix:@"^"] && fnmatch([refspec substringFromIndex:1].UTF8String, ref.UTF8String, 0) == 0)
+			return YES;
+	}
+	return NO;
+}
+
+// Looks branch up on origin and fetches it to origin/<branch>, widening a
+// single-branch clone's fetch configuration so the branch can be tracked.
+// Returns NO with an error when origin can't be reached or excludes it;
+// otherwise `found` says whether origin has the branch.
+static BOOL FetchFromOrigin (NSString* mainCheckout, NSString* branch, NSString* git, BOOL* found, NSError** error)
+{
+	NSString* heads;
+	NSError* failure = nil;
+	if(!RunGit(git, mainCheckout, @[ @"ls-remote", @"--heads", @"origin", [@"refs/heads/" stringByAppendingString:branch] ], &heads, &failure))
+	{
+		if(error) *error = [NSError errorWithDomain:@"com.macromates.TextMate.ProjectCreation" code:kProjectCreationOriginUnreachable userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:@"origin couldn’t be reached to look for “%@”: %@", branch, failure.localizedDescription] }];
+		return NO;
+	}
+	if(!(*found = heads.length > 0))
+		return YES;
+
+	NSString* fetchConfig = @"";
+	RunGit(git, mainCheckout, @[ @"config", @"--get-all", @"remote.origin.fetch" ], &fetchConfig, nil); // fails when there is none
+	NSArray* refspecs = [fetchConfig componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
+	if(OriginExcludesBranch(refspecs, branch))
+	{
+		if(error) *error = Failure([NSString stringWithFormat:@"origin’s fetch configuration excludes “%@”, so it can’t be tracked.", branch]);
+		return NO;
+	}
+
+	NSString* tracking = [@"refs/remotes/origin/" stringByAppendingString:branch];
+	if(!RunGit(git, mainCheckout, @[ @"fetch", @"--quiet", @"origin", [NSString stringWithFormat:@"+refs/heads/%@:%@", branch, tracking] ], nil, error))
+		return NO;
+	NSSet* covering = [NSSet setWithArray:@[ @"+refs/heads/*:refs/remotes/origin/*", @"refs/heads/*:refs/remotes/origin/*", [NSString stringWithFormat:@"+refs/heads/%@:%@", branch, tracking], [NSString stringWithFormat:@"refs/heads/%@:%@", branch, tracking] ]];
+	if(![covering intersectsSet:[NSSet setWithArray:refspecs]])
+		return RunGit(git, mainCheckout, @[ @"remote", @"set-branches", @"--add", @"origin", branch ], nil, error);
+	return YES;
+}
+
+NSString* ProjectCreationAddWorktree (NSString* mainCheckout, NSString* branch, BOOL fetch, NSString* git, NSError** error)
 {
 	branch = [branch stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 	if(!branch.length || [branch hasPrefix:@"-"] || !RunGit(git, mainCheckout, @[ @"check-ref-format", @"--branch", branch ], nil, nil))
 	{
 		if(error) *error = Failure(branch.length ? [NSString stringWithFormat:@"“%@” is not a valid branch name.", branch] : @"Enter a branch name.");
 		return nil;
+	}
+
+	NSArray* worktrees = ProjectCreationListWorktrees(mainCheckout, git, error);
+	if(!worktrees)
+		return nil;
+	for(NSDictionary* worktree in worktrees)
+	{
+		if(![worktree[@"branch"] isEqualToString:branch])
+			continue;
+		if([worktree[@"missing"] boolValue])
+		{
+			if(error) *error = Failure([NSString stringWithFormat:@"“%@” is checked out in %@, which is missing. Restore the folder, or run git worktree prune (unlocking it first if it’s locked) to forget it.", branch, [worktree[@"path"] stringByAbbreviatingWithTildeInPath]]);
+			return nil;
+		}
+		return worktree[@"path"];
 	}
 
 	NSString* target = [ProjectCreationWorktreeContainer(mainCheckout) stringByAppendingPathComponent:ProjectCreationBranchDirectoryName(branch)];
@@ -169,14 +260,22 @@ NSString* ProjectCreationAddWorktree (NSString* mainCheckout, NSString* branch, 
 		return nil;
 	}
 
-	NSArray* arguments;
 	if(RunGit(git, mainCheckout, @[ @"rev-parse", @"--verify", @"--quiet", [@"refs/heads/" stringByAppendingString:branch] ], nil, nil))
-		arguments = @[ @"worktree", @"add", target, branch ];
-	else if(RunGit(git, mainCheckout, @[ @"rev-parse", @"--verify", @"--quiet", [@"refs/remotes/origin/" stringByAppendingString:branch] ], nil, nil))
-		arguments = @[ @"worktree", @"add", @"--track", @"-b", branch, target, [@"origin/" stringByAppendingString:branch] ];
-	else
-		arguments = @[ @"worktree", @"add", @"-b", branch, target, @"HEAD" ];
+		return RunGit(git, mainCheckout, @[ @"worktree", @"add", target, branch ], nil, error) ? target : nil;
 
+	NSString* tracking = [@"refs/remotes/origin/" stringByAppendingString:branch];
+	BOOL track = NO;
+	if(fetch && RunGit(git, mainCheckout, @[ @"remote", @"get-url", @"origin" ], nil, nil))
+	{
+		if(!FetchFromOrigin(mainCheckout, branch, git, &track, error))
+			return nil;
+	}
+	else
+	{
+		track = RunGit(git, mainCheckout, @[ @"rev-parse", @"--verify", @"--quiet", tracking ], nil, nil);
+	}
+
+	NSArray* arguments = track ? @[ @"worktree", @"add", @"--track", @"-b", branch, target, tracking ] : @[ @"worktree", @"add", @"-b", branch, target, @"HEAD" ];
 	return RunGit(git, mainCheckout, arguments, nil, error) ? target : nil;
 }
 
