@@ -12,6 +12,23 @@ Run `tm-compare` without arguments, open Compare.app by itself, or choose **File
 
 Given two files rather than two folders (`tm-compare <left-file> <right-file>`, the names may differ), Compare opens just their comparison: a window with one file tab and no trees, which works like any file tab below. Copies, Undo and Edit in TextMate work as usual, and the window compares again when either file changes on disk (other files in their folders do not count). A file and a folder cannot be compared with each other, and `--focus` applies to folders only.
 
+## Uncommitted changes
+
+**Projects → View Uncommitted Changes** shows what you haven't committed in the front window's worktree: its last commit (HEAD) on the left, the files as they are on disk on the right. That's everything `git status` lists, so staged and unstaged changes alike, and untracked files that aren't ignored. Nothing else is listed, whichever View mode is chosen. An ignored file still counts when Git lists it: one added with `git add -f` shows as new, and one you stop tracking with `git rm --cached` is compared with the copy still on disk rather than shown as deleted. The item is disabled when the front window's folder isn't in a Git work tree.
+
+The left side's header says **Last commit** and gives the commit, such as "HEAD 1a2b3c4". A deleted file is only on the left, and a new file only on the right. A change to a file's permissions alone isn't shown, as in any comparison.
+
+The left side is read-only:
+
+- **Copy to the Right** (the → arrows, in the Files tab or a file tab) reverts a change in the worktree, with Undo. Copying a deleted file restores it. A new file has nothing to copy; use **Move to Trash** on the right to drop it.
+- Copy to the Left, Move to Trash and Reveal in Finder on the left, **Swap Left and Right** and **Show Ignored Files** are disabled. **Edit in TextMate** opens the worktree's file, and the left side has no language server.
+
+The window compares again when a file in the worktree changes, as any comparison does. It also compares again when HEAD moves, after a commit, checkout or reset, which it notices from Git's reflog (`logs/HEAD` in the worktree's Git folder), and when the index changes, so staging alone (such as `git add -f` of an ignored file) shows up. Asking for the same worktree again brings its window to the front.
+
+Compare doesn't read the commit through Git as it goes. Each comparison checks out HEAD's version of the changed files to a snapshot folder in Compare's caches folder (`~/Library/Caches/com.macromates.TextMate.Compare/Uncommitted`), as `git difftool --dir-diff` does: through a temporary index, so line endings and other `.gitattributes` filters match the worktree, and your own index is left alone. Each comparison checks the files out again, into a folder beside the snapshot, so a change to `.gitattributes` or Git's settings is picked up even when HEAD hasn't moved; only files whose contents, link target or executable bit differ replace the snapshot's, so the others aren't reloaded. The snapshot is removed when the window closes, and anything left over when Compare starts.
+
+TextMate opens it with `textmate-compare://uncommitted?root=<worktree>&focus=<project folder>`; `tm-compare` has no option for it.
+
 ## Files tab
 
 The first tab, **Files**, shows the two folders side by side as trees that look like TextMate's file browser, with copy arrows between them (see [Copying changes](#copying-changes)). Every row lines up across the two sides: an entry missing on one side shows as a dimmed placeholder there. Expanding, collapsing, selecting and scrolling on one side does the same on the other. Each header shows the folder's name, its branch and its location.
@@ -118,11 +135,11 @@ A file tab holds the changes copied in it until you save them. The tab and the w
 
 ## Development
 
-`make` builds `Compare.app` and the `tm-compare` launcher and embeds them in TextMate's `Contents/Helpers` and `Contents/MacOS`. TextMate opens comparisons with a `textmate-compare://compare?left=…&right=…&focus=…` URL; `src/compare_url.h` builds and parses it for the launcher, the app and TextMate's **Compare To** menu (`Applications/TextMate/src/WorktreeCompareMenu.mm`, which reuses the command palette's worktree discovery).
+`make` builds `Compare.app` and the `tm-compare` launcher and embeds them in TextMate's `Contents/Helpers` and `Contents/MacOS`. TextMate opens comparisons with a `textmate-compare://compare?left=…&right=…&focus=…` URL (or `textmate-compare://uncommitted?root=…&focus=…`, see [Uncommitted changes](#uncommitted-changes)); `src/compare_url.h` builds and parses it for the launcher, the app and TextMate's **Compare To** menu (`Applications/TextMate/src/WorktreeCompareMenu.mm`, which reuses the command palette's worktree discovery).
 
 | File | Contents |
 |---|---|
-| `src/compare_tree.{h,mm}` | Listing (`git ls-files`, or a folder walk), the Ignore folders and files patterns (`compare_excludes_t`), classification, stamps, re-reading changed entries, `git check-ignore` |
+| `src/compare_tree.{h,mm}` | Listing (`git ls-files`, or a folder walk), the Ignore folders and files patterns (`compare_excludes_t`), classification, stamps, re-reading changed entries, `git check-ignore`, the snapshot of HEAD for uncommitted changes (`CompareSnapshotUncommitted`) |
 | `src/compare_diff.{h,mm}` | Line diff (xdiff histogram) as aligned rows and hunks |
 | `src/compare_transfer.{h,mm}` | Undoable change sets, tree copies and moves to the Trash, applying one change |
 | `src/compare_watch.h` | FSEvents wrapper, also used by TextMate's menu |
@@ -137,14 +154,14 @@ Tests (see CLAUDE.md for running them):
 
 | Suite | Covers |
 |---|---|
-| `compare` | URL encoding (Compare's and TextMate's `txmt://open`), hunk model |
-| `compare-tree` | Listing and classification against a repository with a linked worktree, `check-ignore`, branch labels, ignore patterns |
+| `compare` | URL encoding (Compare's, uncommitted changes, and TextMate's `txmt://open`), hunk model |
+| `compare-tree` | Listing and classification against a repository with a linked worktree, `check-ignore`, branch labels, ignore patterns, the uncommitted-changes snapshot (staged, unstaged, deleted, untracked, ignored, links, line endings, no commits yet, after a commit) |
 | `compare-syntax` | Highlighting with a test bundle: file type, theme colors and font traits, parser state across lines, UTF-16 ranges, dark theme, files without a grammar, size limit |
 | `compare-transfer` | Applying changes, change sets and undo, tree copies, type changes, refused copies, the Trash |
-| `compare-window` | The real window: alignment, tints, sync, filters, focus, tabs, transfers with undo, live refresh, search, remembered expansion, the Settings window, language servers (Go to Definition within a file, into another file's tab and out to TextMate, ⌘-click, hover) with `tests/fake_compare_lsp.py` when `python3` is found |
+| `compare-window` | The real window: alignment, tints, sync, filters, focus, tabs, transfers with undo, live refresh, search, remembered expansion, the Settings window, language servers (Go to Definition within a file, into another file's tab and out to TextMate, ⌘-click, hover) with `tests/fake_compare_lsp.py` when `python3` is found, uncommitted changes (only the changes listed, the read-only left side, reverting with Undo, comparing again after a commit, the snapshot removed on close) |
 | `compare-launch` | The signed app binary starts (library validation) |
 | `tm-compare-help`, `tm-compare-rejects-missing-folder` | The launcher |
-| `worktree-compare-menu` | TextMate's **Compare To** menu: hidden without other worktrees, entries and the URL they open, following worktrees added or removed by Git |
+| `worktree-compare-menu` | TextMate's **Compare To** menu: hidden without other worktrees, entries and the URL they open, following worktrees added or removed by Git; **View Uncommitted Changes**: enabled in a work tree, and the URL it opens |
 
 `compare-window` needs a GUI session. It also checks real window pixels (the same row's tint on both sides, a changed line's tint), which catches views covered by others; snapshots of the view hierarchy do not. With `COMPARE_SNAPSHOT_DIR` set it writes light and dark PNG snapshots for looking at.
 

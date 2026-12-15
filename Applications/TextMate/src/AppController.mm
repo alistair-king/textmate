@@ -318,6 +318,7 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ /* -------- */ },
 				{ @"Compare To",         .delegate = WorktreeCompareMenu.sharedInstance, .hidden = YES, .ref = &compareToMenuItem },
 				{ @"Repository History", @selector(openRepositoryHistory:) },
+				{ @"View Uncommitted Changes", @selector(viewUncommittedChanges:) },
 			}
 		},
 		{ @"Navigate",
@@ -844,6 +845,10 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 	else if([item action] == @selector(newWorktree:))
 	{
 		enabled = [self frontProject] != nil;
+	}
+	else if([item action] == @selector(viewUncommittedChanges:))
+	{
+		enabled = WorktreeCompareMenu.sharedInstance.canViewUncommittedChanges;
 	}
 	else if([item action] == @selector(orderFrontGoToLinePanel:))
 	{

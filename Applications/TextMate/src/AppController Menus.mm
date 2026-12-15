@@ -1,5 +1,6 @@
 #import "AppController.h"
 #import "../../History/src/history_url.h"
+#import "WorktreeCompareMenu.h"
 #import <oak/oak.h>
 #import <text/ctype.h>
 #import <text/parse.h>
@@ -139,6 +140,11 @@ static NSString* NameForLocaleIdentifier (NSString* languageCode)
 			});
 		}
 	}];
+}
+
+- (IBAction)viewUncommittedChanges:(id)sender
+{
+	[WorktreeCompareMenu.sharedInstance viewUncommittedChanges:sender];
 }
 
 - (IBAction)openRepositoryHistory:(id)sender

@@ -70,6 +70,12 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
 - [ ] **Nested worktree.** Compare a repository with a worktree inside it
   (e.g. `.worktrees/feature`), edit a file in the worktree in TextMate: the
   comparison refreshes.
+- [ ] **Uncommitted changes.** In a worktree with an edited, a staged, a
+  deleted and a new file, choose Projects → View Uncommitted Changes: exactly
+  those four are listed, HEAD on the left. Copy one to the right: the edit is
+  reverted; ⌘Z brings it back. Commit one in TextMate's terminal: it drops out.
+  Close the window: `~/Library/Caches/com.macromates.TextMate.Compare/Uncommitted` is
+  empty.
 
 ## Projects popup
 

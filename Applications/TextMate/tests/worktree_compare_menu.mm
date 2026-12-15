@@ -78,6 +78,16 @@ int main (int argc, char const* argv[])
 		[menu menuNeedsUpdate:item.submenu];
 		CHECK(item.submenu.numberOfItems == 1 && [item.submenu itemAtIndex:0].action == NULL); // “No Other Worktrees”
 
+		// View Uncommitted Changes needs only a work tree: its root, on the project's folder.
+		CHECK(menu.canViewUncommittedChanges);
+		[menu viewUncommittedChanges:nil];
+		compare::request_t uncommitted;
+		CHECK(opened.count == 1 && compare::parse(opened.lastObject, &uncommitted));
+		CHECK(uncommitted.uncommitted);
+		CHECK([uncommitted.right isEqualToString:CommandPaletteCanonicalPath(main)]);
+		CHECK([uncommitted.focus isEqualToString:@"sub/dir"]);
+		[opened removeAllObjects];
+
 		// Other Git activity (a commit) does not look the worktrees up again.
 		NSUInteger lookups = menu.discoveryCount;
 		CHECK(RunGit(main, @[ @"commit", @"-q", @"--allow-empty", @"-m", @"Activity" ]));
@@ -125,6 +135,9 @@ int main (int argc, char const* argv[])
 		[menu updateMenuItemVisibility];
 		CHECK(WaitUntil(^{ return (BOOL)(menu.discoveryCount > before); })); // looked up, not a repository
 		CHECK(item.hidden);
+		CHECK(WaitUntil(^{ return (BOOL)!menu.canViewUncommittedChanges; }));
+		[menu viewUncommittedChanges:nil];
+		CHECK(opened.count == 1); // only the comparison opened above
 		NSString* fourth = [base stringByAppendingPathComponent:@"fourth"];
 		CHECK(RunGit(main, @[ @"worktree", @"add", @"-q", @"--detach", fourth ]));
 		projectPath = project;
@@ -143,6 +156,7 @@ int main (int argc, char const* argv[])
 		projectPath = nil;
 		[menu updateMenuItemVisibility];
 		CHECK(item.hidden);
+		CHECK(!menu.canViewUncommittedChanges);
 
 		[NSFileManager.defaultManager removeItemAtPath:base.stringByDeletingLastPathComponent error:nil];
 		if(Failures)

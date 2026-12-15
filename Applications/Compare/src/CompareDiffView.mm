@@ -468,7 +468,7 @@ static CGFloat const kStripWidth = 34;
 		}
 		for(BOOL toRight : { YES, NO })
 		{
-			if(self.diffView.readOnly)
+			if(self.diffView.readOnly || (!toRight && self.diffView.leftReadOnly))
 				break;
 			NSImage* image = toRight ? right : left;
 			NSRect cell = [self arrowRectForChange:rows toRight:toRight];
@@ -489,6 +489,8 @@ static CGFloat const kStripWidth = 34;
 	{
 		for(BOOL toRight : { YES, NO })
 		{
+			if(!toRight && self.diffView.leftReadOnly)
+				break;
 			if(NSPointInRect(point, [self arrowRectForChange:changes[i] toRight:toRight]))
 			{
 				[self.diffView stripClickedChange:i toRight:toRight];
@@ -505,7 +507,11 @@ static CGFloat const kStripWidth = 34;
 	for(auto const& rows : self.diffView.changeRows)
 	{
 		for(BOOL toRight : { YES, NO })
+		{
+			if(!toRight && self.diffView.leftReadOnly)
+				break;
 			[self addCursorRect:NSIntersectionRect([self arrowRectForChange:rows toRight:toRight], self.bounds) cursor:NSCursor.pointingHandCursor];
+		}
 	}
 }
 @end
@@ -1738,7 +1744,7 @@ static CGFloat const kFindBarHeight = 34;
 	if(_readOnly)
 		return;
 	NSString* paths[2] = {
-		_node.leftKind  == CompareKindFile ? _node.leftPath  : nil,
+		_node.leftKind  == CompareKindFile && !_leftReadOnly ? _node.leftPath  : nil,
 		_node.rightKind == CompareKindFile ? _node.rightPath : nil,
 	};
 	for(size_t i = 0; i < 2; ++i)

@@ -53,6 +53,33 @@ void test_rejects_invalid_requests ()
 	OAK_ASSERT(!compare::parse([NSURL URLWithString:@"textmate-compare://compare/?left=%2Fa&right=%2Fb&flag"], nullptr));
 }
 
+void test_uncommitted_round_trip ()
+{
+	compare::request_t request;
+	NSURL* url = compare::uncommitted_url(@"/tmp/a&b worktree", @"src/x");
+	OAK_ASSERT(url != nil);
+	OAK_ASSERT(compare::parse(url, &request));
+	OAK_ASSERT(request.uncommitted);
+	OAK_ASSERT(request.left == nil);
+	OAK_ASSERT([request.right isEqualToString:@"/tmp/a&b worktree"]);
+	OAK_ASSERT([request.focus isEqualToString:@"src/x"]);
+
+	OAK_ASSERT(compare::parse(compare::url(@"/a", @"/b"), &request));
+	OAK_ASSERT(!request.uncommitted);
+}
+
+void test_rejects_invalid_uncommitted_requests ()
+{
+	OAK_ASSERT(compare::uncommitted_url(@"relative") == nil);
+	OAK_ASSERT(compare::uncommitted_url(@"/a", @"../x") == nil);
+
+	OAK_ASSERT(!compare::parse([NSURL URLWithString:@"textmate-compare://uncommitted/"], nullptr));
+	OAK_ASSERT(!compare::parse([NSURL URLWithString:@"textmate-compare://uncommitted/?root=a"], nullptr));
+	OAK_ASSERT(!compare::parse([NSURL URLWithString:@"textmate-compare://uncommitted/?left=%2Fa&right=%2Fb"], nullptr));
+	OAK_ASSERT(!compare::parse([NSURL URLWithString:@"textmate-compare://uncommitted/?root=%2Fa&root=%2Fb"], nullptr));
+	OAK_ASSERT(!compare::parse([NSURL URLWithString:@"textmate-compare://compare/?root=%2Fa"], nullptr));
+}
+
 void test_parses_unencoded_plus_literally ()
 {
 	compare::request_t request;

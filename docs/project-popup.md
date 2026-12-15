@@ -106,9 +106,12 @@ The **Projects** menu acts on the project of the frontmost window:
   listed but can't be chosen.
 - **Compare To ▸** (shown when there's another worktree) and **Repository
   History**: see [Compare](compare.md) and [History](history.md).
+- **View Uncommitted Changes** opens Compare on the front window's worktree
+  against its last commit: see [Uncommitted changes](compare.md#uncommitted-changes).
 
 Without a registered project in front, New Worktree… is disabled and the
-submenus say so; **Add Project…** makes a project of a folder.
+submenus say so; **Add Project…** makes a project of a folder. View
+Uncommitted Changes needs only a folder in Git, project or not.
 
 These replace the Git bundle's Worktrees commands (List, Open, Create and
 Open, and Remove Worktree), which worked in any checkout but couldn't see

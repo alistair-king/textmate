@@ -4,6 +4,8 @@
 #import <Foundation/Foundation.h>
 
 // textmate-compare://compare?left=<abs path>&right=<abs path>[&focus=<rel path>]
+// textmate-compare://uncommitted?root=<abs path>[&focus=<rel path>]
+//   compares the work tree at root with its last commit (HEAD)
 //
 // Shared by tm-compare, Compare.app and TextMate. Paths may contain any
 // character, so values are encoded with a query set that excludes the
@@ -13,6 +15,7 @@ namespace compare {
 
 	static NSString* const kCompareURLScheme = @"textmate-compare";
 	static NSString* const kCompareURLHost   = @"compare";
+	static NSString* const kUncommittedURLHost = @"uncommitted";
 
 	inline NSString* encode_query_value (NSString* value)
 	{
@@ -40,19 +43,31 @@ namespace compare {
 		return YES;
 	}
 
+	inline NSURL* compare_url (NSString* host, NSString* query, NSString* focus)
+	{
+		NSMutableString* fullQuery = [query mutableCopy];
+		if(focus.length)
+			[fullQuery appendFormat:@"&focus=%@", encode_query_value(focus)];
+		NSURLComponents* components = [NSURLComponents new];
+		components.scheme = kCompareURLScheme;
+		components.host   = host;
+		components.path   = @"/";
+		components.percentEncodedQuery = fullQuery;
+		return components.URL;
+	}
+
 	inline NSURL* url (NSString* left, NSString* right, NSString* focus = nil)
 	{
 		if(!is_valid_root(left) || !is_valid_root(right) || (focus.length && !is_valid_focus(focus)))
 			return nil;
-		NSMutableString* query = [NSMutableString stringWithFormat:@"left=%@&right=%@", encode_query_value(left), encode_query_value(right)];
-		if(focus.length)
-			[query appendFormat:@"&focus=%@", encode_query_value(focus)];
-		NSURLComponents* components = [NSURLComponents new];
-		components.scheme = kCompareURLScheme;
-		components.host   = kCompareURLHost;
-		components.path   = @"/";
-		components.percentEncodedQuery = query;
-		return components.URL;
+		return compare_url(kCompareURLHost, [NSString stringWithFormat:@"left=%@&right=%@", encode_query_value(left), encode_query_value(right)], focus);
+	}
+
+	inline NSURL* uncommitted_url (NSString* root, NSString* focus = nil)
+	{
+		if(!is_valid_root(root) || (focus.length && !is_valid_focus(focus)))
+			return nil;
+		return compare_url(kUncommittedURLHost, [@"root=" stringByAppendingString:encode_query_value(root)], focus);
 	}
 
 	// txmt://open?url=file://<abs path>[&line=<1-based>[&column=<1-based>]]:
@@ -79,14 +94,17 @@ namespace compare {
 		NSString* left  = nil;
 		NSString* right = nil;
 		NSString* focus = nil; // nil when the left root itself is the focus
+		BOOL uncommitted = NO; // right is the work tree; there is no left
 	};
 
 	inline BOOL parse (NSURL* url, request_t* request)
 	{
-		if(![url.scheme isEqualToString:kCompareURLScheme] || ![url.host isEqualToString:kCompareURLHost])
+		BOOL uncommitted = [url.host isEqualToString:kUncommittedURLHost];
+		if(![url.scheme isEqualToString:kCompareURLScheme] || !(uncommitted || [url.host isEqualToString:kCompareURLHost]))
 			return NO;
 		NSURLComponents* components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
 		request_t result;
+		result.uncommitted = uncommitted;
 		for(NSString* pair in [components.percentEncodedQuery componentsSeparatedByString:@"&"])
 		{
 			NSRange equal = [pair rangeOfString:@"="];
@@ -96,12 +114,18 @@ namespace compare {
 			NSString* value = [[pair substringFromIndex:NSMaxRange(equal)] stringByRemovingPercentEncoding];
 			if(!value)
 				return NO;
-			NSString* __strong* slot = [name isEqualToString:@"left"] ? &result.left : [name isEqualToString:@"right"] ? &result.right : [name isEqualToString:@"focus"] ? &result.focus : nullptr;
+			NSString* __strong* slot = nullptr;
+			if([name isEqualToString:@"focus"])
+				slot = &result.focus;
+			else if(uncommitted)
+				slot = [name isEqualToString:@"root"] ? &result.right : nullptr;
+			else
+				slot = [name isEqualToString:@"left"] ? &result.left : [name isEqualToString:@"right"] ? &result.right : nullptr;
 			if(!slot || *slot) // unknown or repeated parameter
 				return NO;
 			*slot = value;
 		}
-		if(!is_valid_root(result.left) || !is_valid_root(result.right))
+		if((!uncommitted && !is_valid_root(result.left)) || !is_valid_root(result.right))
 			return NO;
 		if(result.focus && !is_valid_focus(result.focus))
 			return NO;
