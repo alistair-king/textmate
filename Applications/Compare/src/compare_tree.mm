@@ -68,7 +68,7 @@
 // ==========
 
 // Runs git with file-backed output, so large listings cannot deadlock a pipe.
-static NSData* GitOutput (NSString* git, NSString* directory, NSArray<NSString*>* arguments, BOOL (^cancelled)(), NSData* input = nil, int acceptedStatus = 0, NSTimeInterval timeout = 60, BOOL* timedOut = nullptr)
+static NSData* GitOutput (NSString* git, NSString* directory, NSArray<NSString*>* arguments, BOOL (^cancelled)(), NSData* input = nil, int acceptedStatus = 0, NSTimeInterval timeout = 60, BOOL* timedOut = nullptr, NSDictionary<NSString*, NSString*>* extraEnvironment = nil)
 {
 	if(timedOut)
 		*timedOut = NO;
@@ -86,6 +86,7 @@ static NSData* GitOutput (NSString* git, NSString* directory, NSArray<NSString*>
 			[environment removeObjectForKey:key];
 	}
 	environment[@"GIT_TERMINAL_PROMPT"] = @"0";
+	[environment addEntriesFromDictionary:extraEnvironment];
 	task.environment    = environment;
 	task.standardOutput = handle;
 	task.standardError  = task.standardInput = NSFileHandle.fileHandleWithNullDevice;
@@ -312,7 +313,20 @@ static CompareKind KindAtPath (NSString* path)
 static NSArray<NSString*>* ListEntries (NSString* root, compare_options_t const& options, NSString* base)
 {
 	NSArray<NSString*>* entries = nil;
-	if(options.git && !options.include_ignored)
+	if(options.only_paths)
+	{
+		// The paths are the listing, ignored or not (an ignored file Git no
+		// longer tracks is still on disk): those below `base` that exist.
+		NSMutableArray<NSString*>* below = [NSMutableArray array];
+		NSString* prefix = base.length ? [base stringByAppendingString:@"/"] : @"";
+		for(NSString* path in options.only_paths)
+		{
+			if((!prefix.length || [path hasPrefix:prefix]) && path.length > prefix.length) // hasPrefix: is NO for @""
+				[below addObject:[path substringFromIndex:prefix.length]];
+		}
+		entries = below;
+	}
+	else if(options.git && !options.include_ignored)
 	{
 		BOOL timedOut = NO;
 		entries = GitEntries(root, options.git, options.cancelled, options.git_timeout, &timedOut);
@@ -568,6 +582,164 @@ NSString* CompareBranchLabel (NSString* root, NSString* git)
 	if(NSString* commit = line(@[ @"rev-parse", @"--short", @"HEAD" ]))
 		return [@"detached " stringByAppendingString:commit];
 	return nil;
+}
+
+// =======================
+// = Uncommitted changes =
+// =======================
+
+// Splits `git … -z` output into strings.
+static NSArray<NSString*>* NulSeparated (NSData* data)
+{
+	NSMutableArray<NSString*>* records = [NSMutableArray array];
+	char const* bytes = (char const*)data.bytes;
+	for(size_t start = 0, length = data.length; start < length; )
+	{
+		size_t end = start;
+		while(end < length && bytes[end] != '\0')
+			++end;
+		if(end > start)
+		{
+			if(NSString* record = [[NSString alloc] initWithBytes:bytes + start length:end - start encoding:NSUTF8StringEncoding])
+				[records addObject:record];
+		}
+		start = end + 1;
+	}
+	return records;
+}
+
+static NSString* TrimmedLine (NSData* data)
+{
+	NSString* text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+	text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	return text.length ? text : nil;
+}
+
+// Whether two entries on disk are the same: kind, executable bit, and
+// contents or link target.
+static BOOL SameEntry (NSString* lhs, NSString* rhs)
+{
+	compare_stamp_t a = CompareStampAtPath(lhs), b = CompareStampAtPath(rhs);
+	if(!a.exists || !b.exists || (a.mode & S_IFMT) != (b.mode & S_IFMT) || (a.mode & 0111) != (b.mode & 0111))
+		return NO;
+	if(S_ISLNK(a.mode))
+		return SameLinkTarget(lhs, rhs);
+	return S_ISREG(a.mode) && SameContents(lhs, rhs);
+}
+
+NSSet<NSString*>* CompareSnapshotUncommitted (NSString* worktree, NSString* snapshot, NSString* git, NSString** problem)
+{
+	auto fail = [problem](NSString* reason) -> NSSet<NSString*>* {
+		if(problem)
+			*problem = reason;
+		return nil;
+	};
+
+	// `git status --porcelain` paths are relative to the top of the work tree.
+	NSString* top = TrimmedLine(GitOutput(git, worktree, @[ @"rev-parse", @"--show-toplevel" ], nil));
+	if(!top || ![top.stringByResolvingSymlinksInPath isEqualToString:worktree.stringByResolvingSymlinksInPath])
+		return fail([NSString stringWithFormat:@"“%@” is not the top folder of a Git work tree.", worktree.lastPathComponent]);
+
+	NSData* status = GitOutput(git, worktree, @[ @"status", @"--porcelain=v1", @"-z", @"--no-renames", @"--untracked-files=all" ], nil);
+	if(!status)
+		return fail(@"Git could not list the uncommitted changes.");
+	NSMutableSet<NSString*>* changed = [NSMutableSet set];
+	for(NSString* record in NulSeparated(status))
+	{
+		NSString* path = record.length > 3 ? [record substringFromIndex:3] : nil; // “XY path”
+		while([path hasSuffix:@"/"]) // untracked nested repository
+			path = [path substringToIndex:path.length - 1];
+		if(path.length)
+			[changed addObject:path.precomposedStringWithCanonicalMapping];
+	}
+
+	// The changed paths HEAD has, as Git spells them; none before the first commit.
+	NSMutableDictionary<NSString*, NSString*>* head = [NSMutableDictionary dictionary];
+	BOOL hasCommit = GitOutput(git, worktree, @[ @"rev-parse", @"-q", @"--verify", @"HEAD^{commit}" ], nil) != nil;
+	if(hasCommit)
+	{
+		NSData* tree = GitOutput(git, worktree, @[ @"ls-tree", @"-r", @"-z", @"--full-tree", @"HEAD" ], nil);
+		if(!tree)
+			return fail(@"Git could not list the files in HEAD.");
+		for(NSString* record in NulSeparated(tree)) // “mode type object<TAB>path”
+		{
+			NSRange tab = [record rangeOfString:@"\t"];
+			if(tab.location == NSNotFound)
+				continue;
+			NSString* path = [record substringFromIndex:NSMaxRange(tab)];
+			NSString* key  = path.precomposedStringWithCanonicalMapping;
+			if(![changed containsObject:key])
+				continue;
+			NSArray<NSString*>* fields = [[record substringToIndex:tab.location] componentsSeparatedByString:@" "];
+			if(fields.count == 3 && [fields[1] isEqualToString:@"commit"])
+				[changed removeObject:key]; // a submodule
+			else
+				head[key] = path;
+		}
+	}
+
+	// Checked out afresh every time, into a folder beside the snapshot: line
+	// endings and other filters may have changed with HEAD unchanged. Only
+	// entries that differ replace the snapshot's, so the rest keep their stamps.
+	NSFileManager* fm = NSFileManager.defaultManager;
+	NSString* staging = [snapshot stringByAppendingString:@".staging"];
+	[fm removeItemAtPath:staging error:nil];
+	if(![fm createDirectoryAtPath:snapshot withIntermediateDirectories:YES attributes:nil error:nil] || ![fm createDirectoryAtPath:staging withIntermediateDirectories:YES attributes:nil error:nil])
+		return fail(@"Could not create the folder for HEAD’s files.");
+	if(head.count)
+	{
+		NSMutableData* input = [NSMutableData data];
+		for(NSString* path in head.allValues)
+		{
+			char const* name = path.fileSystemRepresentation;
+			[input appendBytes:name length:strlen(name) + 1]; // with its NUL
+		}
+		// A temporary index holding HEAD, so the work tree's index is untouched.
+		NSString* index = [snapshot stringByAppendingString:@".index"];
+		NSDictionary* environment = @{ @"GIT_INDEX_FILE": index };
+		BOOL ok = GitOutput(git, worktree, @[ @"read-tree", @"HEAD" ], nil, nil, 0, 60, nullptr, environment)
+		       && GitOutput(git, worktree, @[ @"checkout-index", @"-f", @"-z", @"--stdin", [@"--prefix=" stringByAppendingString:[staging stringByAppendingString:@"/"]] ], nil, input, 0, 60, nullptr, environment);
+		[fm removeItemAtPath:index error:nil];
+		if(!ok)
+		{
+			[fm removeItemAtPath:staging error:nil];
+			return fail(@"Git could not check out HEAD’s version of the changed files.");
+		}
+	}
+
+	// The snapshot ends up holding exactly HEAD's version of each changed path.
+	NSMutableArray<NSString*>* stale = [NSMutableArray array];
+	NSDirectoryEnumerator<NSString*>* enumerator = [fm enumeratorAtPath:snapshot];
+	for(NSString* path in enumerator)
+	{
+		if(![enumerator.fileAttributes.fileType isEqualToString:NSFileTypeDirectory] && !head[path.precomposedStringWithCanonicalMapping])
+			[stale addObject:path];
+	}
+	for(NSString* path in stale)
+		[fm removeItemAtPath:[snapshot stringByAppendingPathComponent:path] error:nil];
+	for(NSString* path in head.allValues)
+	{
+		NSString* from = [staging stringByAppendingPathComponent:path];
+		NSString* to   = [snapshot stringByAppendingPathComponent:path];
+		if(!CompareStampAtPath(from).exists || SameEntry(from, to))
+			continue;
+		[fm removeItemAtPath:to error:nil];
+		[fm createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+		[fm moveItemAtPath:from toPath:to error:nil];
+	}
+	[fm removeItemAtPath:staging error:nil];
+	return changed;
+}
+
+NSString* CompareGitDirectory (NSString* root, NSString* git)
+{
+	return TrimmedLine(GitOutput(git, root, @[ @"rev-parse", @"--absolute-git-dir" ], nil)); // a real path, as FSEvents reports them
+}
+
+NSString* CompareHeadLabel (NSString* root, NSString* git)
+{
+	NSString* commit = TrimmedLine(GitOutput(git, root, @[ @"rev-parse", @"-q", @"--verify", @"--short", @"HEAD^{commit}" ], nil));
+	return commit ? [@"HEAD " stringByAppendingString:commit] : @"HEAD (no commits)";
 }
 
 // ===========================

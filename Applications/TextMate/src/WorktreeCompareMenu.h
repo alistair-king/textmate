@@ -13,6 +13,11 @@
 // Cheap enough to call from -applicationDidUpdate:.
 - (void)updateMenuItemVisibility;
 - (IBAction)compareToWorktree:(id)sender;
+// Projects → View Uncommitted Changes: Compare.app shows the main window's
+// worktree against its last commit. Possible once discovery (see above) has
+// found the project inside a Git work tree.
+@property (nonatomic, readonly) BOOL canViewUncommittedChanges;
+- (IBAction)viewUncommittedChanges:(id)sender;
 
 // For tests (tests/worktree_compare_menu.mm); nil keeps TextMate's behaviour.
 @property (nonatomic, copy) NSString* (^projectPathProvider)(void); // default: the main window's project

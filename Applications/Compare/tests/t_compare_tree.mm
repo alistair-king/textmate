@@ -336,3 +336,113 @@ void test_walks_stop_at_nested_repositories ()
 	OAK_ASSERT([root nodeAtRelativePath:@"vendor/nested/inner.txt"] == nil);
 	[NSFileManager.defaultManager removeItemAtPath:base error:nil];
 }
+
+// =======================
+// = Uncommitted changes =
+// =======================
+
+static NSString* ContentsAt (NSString* root, NSString* relativePath)
+{
+	return [NSString stringWithContentsOfFile:[root stringByAppendingPathComponent:relativePath] encoding:NSUTF8StringEncoding error:nil];
+}
+
+void test_uncommitted_snapshot_holds_head_versions_of_changes ()
+{
+	NSString* git  = @COMPARE_TEST_GIT;
+	NSString* base = [[CompareTemporaryDirectory() stringByAppendingPathComponent:[@"compare-uncommitted-" stringByAppendingString:NSUUID.UUID.UUIDString]] stringByResolvingSymlinksInPath];
+	NSString* work = [base stringByAppendingPathComponent:@"work"];
+	NSString* snap = [base stringByAppendingPathComponent:@"snapshot"];
+	[NSFileManager.defaultManager createDirectoryAtPath:work withIntermediateDirectories:YES attributes:nil error:nil];
+
+	// No commits yet: everything is added, and there is nothing to check out.
+	OAK_ASSERT(compare_fixture::run_git(git, work, @[ @"init", @"-q", @"-b", @"main" ]) == nil);
+	OAK_ASSERT(compare_fixture::write(work, @"first.txt", @"first\n") == nil);
+	NSString* problem = nil;
+	NSSet* changed = CompareSnapshotUncommitted(work, snap, git, &problem);
+	OAK_ASSERT([changed isEqualToSet:[NSSet setWithObject:@"first.txt"]]);
+	OAK_ASSERT([NSFileManager.defaultManager contentsOfDirectoryAtPath:snap error:nil].count == 0);
+	OAK_ASSERT([CompareHeadLabel(work, git) isEqualToString:@"HEAD (no commits)"]);
+
+	OAK_ASSERT(compare_fixture::write(work, @".gitignore",     @"*.o\n") == nil);
+	OAK_ASSERT(compare_fixture::write(work, @".gitattributes", @"*.crlf text eol=crlf\n") == nil);
+	for(NSString* name in @[ @"same.txt", @"modified.txt", @"staged.txt", @"both.txt", @"deleted.txt", @"dir/deep.txt" ])
+		OAK_ASSERT(compare_fixture::write(work, name, [name stringByAppendingString:@" committed\n"]) == nil);
+	OAK_ASSERT(compare_fixture::write(work, @"lines.crlf", @"one\ntwo\n") == nil);
+	OAK_ASSERT(compare_fixture::link(work, @"link", @"same.txt") == nil);
+	OAK_ASSERT(compare_fixture::write(work, @"kept.o", @"tracked though ignored\n") == nil);
+	OAK_ASSERT(compare_fixture::run_git(git, work, @[ @"add", @"-A" ]) == nil);
+	OAK_ASSERT(compare_fixture::run_git(git, work, @[ @"add", @"-f", @"kept.o" ]) == nil);
+	OAK_ASSERT(compare_fixture::run_git(git, work, @[ @"commit", @"-q", @"-m", @"Initial" ]) == nil);
+
+	OAK_ASSERT(compare_fixture::write(work, @"modified.txt", @"changed\n") == nil);
+	OAK_ASSERT(compare_fixture::write(work, @"staged.txt",   @"staged\n") == nil);
+	OAK_ASSERT(compare_fixture::run_git(git, work, @[ @"add", @"staged.txt", @"both.txt" ]) == nil);
+	OAK_ASSERT(compare_fixture::write(work, @"both.txt",     @"staged then changed\n") == nil);
+	OAK_ASSERT(compare_fixture::write(work, @"dir/deep.txt", @"deep changed\n") == nil);
+	OAK_ASSERT(compare_fixture::remove(work, @"deleted.txt") == nil);
+	OAK_ASSERT(compare_fixture::write(work, @"untracked/new.txt", @"new\n") == nil);
+	OAK_ASSERT(compare_fixture::write(work, @"build.o", @"ignored\n") == nil);
+	OAK_ASSERT(compare_fixture::write(work, @"lines.crlf", @"one\r\nTWO\r\n") == nil);
+	OAK_ASSERT(compare_fixture::link(work, @"link", @"modified.txt") == nil);
+	OAK_ASSERT(compare_fixture::run_git(git, work, @[ @"rm", @"-q", @"--cached", @"kept.o" ]) == nil); // still on disk, now ignored
+	OAK_ASSERT(compare_fixture::write(work, @"forced.o", @"ignored but added\n") == nil);
+	OAK_ASSERT(compare_fixture::run_git(git, work, @[ @"add", @"-f", @"forced.o" ]) == nil);
+
+	changed = CompareSnapshotUncommitted(work, snap, git, &problem);
+	NSSet* expected = [NSSet setWithArray:@[ @"modified.txt", @"staged.txt", @"both.txt", @"dir/deep.txt", @"deleted.txt", @"untracked/new.txt", @"lines.crlf", @"link", @"kept.o", @"forced.o" ]];
+	OAK_ASSERT([changed isEqualToSet:expected]);
+	OAK_ASSERT([ContentsAt(snap, @"modified.txt") isEqualToString:@"modified.txt committed\n"]);
+	OAK_ASSERT([ContentsAt(snap, @"both.txt") isEqualToString:@"both.txt committed\n"]);
+	OAK_ASSERT([ContentsAt(snap, @"dir/deep.txt") isEqualToString:@"dir/deep.txt committed\n"]);
+	OAK_ASSERT([ContentsAt(snap, @"deleted.txt") isEqualToString:@"deleted.txt committed\n"]);
+	OAK_ASSERT([ContentsAt(snap, @"lines.crlf") isEqualToString:@"one\r\ntwo\r\n"]); // checked out as the work tree is
+	OAK_ASSERT([[NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:[snap stringByAppendingPathComponent:@"link"] error:nil] isEqualToString:@"same.txt"]);
+	OAK_ASSERT(!CompareStampAtPath([snap stringByAppendingPathComponent:@"same.txt"]).exists);
+	OAK_ASSERT(!CompareStampAtPath([snap stringByAppendingPathComponent:@"untracked"]).exists);
+	OAK_ASSERT([CompareHeadLabel(work, git) hasPrefix:@"HEAD "] && ![CompareHeadLabel(work, git) isEqualToString:@"HEAD (no commits)"]);
+
+	// The work tree's index is untouched: staged changes are still staged.
+	NSTask* diff = [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:git] arguments:@[ @"-C", work, @"diff", @"--cached", @"--quiet", @"--", @"modified.txt" ] error:nil terminationHandler:nil];
+	[diff waitUntilExit];
+	OAK_ASSERT_EQ(diff.terminationStatus, 0); // not staged
+	diff = [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:git] arguments:@[ @"-C", work, @"diff", @"--cached", @"--quiet", @"--", @"staged.txt" ] error:nil terminationHandler:nil];
+	[diff waitUntilExit];
+	OAK_ASSERT_EQ(diff.terminationStatus, 1); // still staged
+
+	// Listing both sides with the changed paths shows only them.
+	compare_options_t options = GitOptions();
+	options.only_paths = changed;
+	CompareNode* root = CompareBuildTree(snap, work, options);
+	OAK_ASSERT(root != nil);
+	OAK_ASSERT([root nodeAtRelativePath:@"same.txt"] == nil);
+	OAK_ASSERT([root nodeAtRelativePath:@"build.o"] == nil);
+	OAK_ASSERT(StatusOf(root, @"modified.txt") == CompareStatusModified);
+	OAK_ASSERT(StatusOf(root, @"deleted.txt") == CompareStatusLeftOnly);
+	OAK_ASSERT(StatusOf(root, @"untracked/new.txt") == CompareStatusRightOnly);
+	OAK_ASSERT(StatusOf(root, @"lines.crlf") == CompareStatusModified);
+	OAK_ASSERT(StatusOf(root, @"kept.o") == CompareStatusIdentical);   // untracked by the index, not deleted from disk
+	OAK_ASSERT(StatusOf(root, @"forced.o") == CompareStatusRightOnly); // ignored, but added
+	CompareRestatPaths(root, @[ @"dir" ], options);
+	OAK_ASSERT(StatusOf(root, @"dir/deep.txt") == CompareStatusModified);
+
+	// Changed filters check HEAD's files out again, though HEAD is the same.
+	OAK_ASSERT(compare_fixture::write(work, @".gitattributes", @"*.crlf text eol=lf\n") == nil);
+	changed = CompareSnapshotUncommitted(work, snap, git, &problem);
+	OAK_ASSERT([ContentsAt(snap, @"lines.crlf") isEqualToString:@"one\ntwo\n"]);
+
+	// After a commit, committed files drop out and leave the snapshot; others are not rewritten.
+	compare_stamp_t before = CompareStampAtPath([snap stringByAppendingPathComponent:@"deleted.txt"]);
+	OAK_ASSERT(compare_fixture::run_git(git, work, @[ @"commit", @"-q", @"-m", @"Second", @"--", @"modified.txt" ]) == nil);
+	changed = CompareSnapshotUncommitted(work, snap, git, &problem);
+	OAK_ASSERT(![changed containsObject:@"modified.txt"]);
+	OAK_ASSERT(!CompareStampAtPath([snap stringByAppendingPathComponent:@"modified.txt"]).exists);
+	OAK_ASSERT(CompareStampAtPath([snap stringByAppendingPathComponent:@"deleted.txt"]) == before);
+
+	// Not the top of a work tree.
+	problem = nil;
+	OAK_ASSERT(CompareSnapshotUncommitted([work stringByAppendingPathComponent:@"dir"], snap, git, &problem) == nil);
+	OAK_ASSERT([problem containsString:@"top folder"]);
+	OAK_ASSERT(CompareSnapshotUncommitted(base, snap, git, &problem) == nil);
+
+	[NSFileManager.defaultManager removeItemAtPath:base error:nil];
+}

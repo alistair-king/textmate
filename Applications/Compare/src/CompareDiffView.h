@@ -27,6 +27,9 @@
 // For contents that aren't the user's files (History's versions of a commit's
 // files): no copy arrows between the sides and no language servers.
 @property (nonatomic, getter = isReadOnly) BOOL readOnly;
+// The left side is a copy of the last commit (uncommitted changes): changes
+// are only copied to the right, and the left has no language server.
+@property (nonatomic) BOOL leftReadOnly;
 
 @property (nonatomic, readonly, getter = isLoading) BOOL loading;
 @property (nonatomic, readonly) CGFloat rowHeight; // every row's height, on both sides

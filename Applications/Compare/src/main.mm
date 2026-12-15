@@ -40,6 +40,7 @@ static BOOL IsDirectory (NSString* path)
 - (void)applicationWillFinishLaunching:(NSNotification*)notification
 {
 	[self createMenu];
+	[CompareWindowController removeUncommittedSnapshots]; // left by a crash or a forced quit
 	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowWillClose:) name:NSWindowWillCloseNotification object:nil];
 }
 
@@ -112,8 +113,43 @@ static BOOL IsDirectory (NSString* path)
 			NSLog(@"Compare: ignoring malformed request %@", url);
 			continue;
 		}
-		[self openComparisonWithLeft:request.left.stringByStandardizingPath right:request.right.stringByStandardizingPath focus:request.focus];
+		if(request.uncommitted)
+			[self openUncommittedChangesIn:request.right.stringByStandardizingPath focus:request.focus];
+		else
+			[self openComparisonWithLeft:request.left.stringByStandardizingPath right:request.right.stringByStandardizingPath focus:request.focus];
 	}
+}
+
+- (void)openUncommittedChangesIn:(NSString*)root focus:(NSString*)focus
+{
+	if(!IsDirectory(root))
+	{
+		NSAlert* alert = [NSAlert new];
+		alert.messageText     = @"There are no uncommitted changes to show.";
+		alert.informativeText = [NSString stringWithFormat:@"“%@” is not a folder.", root.stringByAbbreviatingWithTildeInPath];
+		[alert runModal];
+		if(!_controllers.count)
+			[NSApp terminate:self];
+		return;
+	}
+
+	char buffer[PATH_MAX];
+	NSString* real = realpath(root.fileSystemRepresentation, buffer) ? @(buffer) : root;
+	for(CompareWindowController* controller in _controllers)
+	{
+		if(controller.uncommitted && [controller.rightPath isEqualToString:real])
+		{
+			controller.focus = focus;
+			[controller showWindow:self];
+			return;
+		}
+	}
+
+	CompareWindowController* controller = [[CompareWindowController alloc] initWithUncommittedRoot:root focus:focus];
+	[_controllers addObject:controller];
+	if(NSWindow* previous = NSApp.keyWindow)
+		[controller.window setFrameTopLeftPoint:[controller.window cascadeTopLeftFromPoint:NSMakePoint(NSMinX(previous.frame), NSMaxY(previous.frame))]];
+	[controller showWindow:self];
 }
 
 - (void)openComparisonWithLeft:(NSString*)left right:(NSString*)right focus:(NSString*)focus
@@ -142,7 +178,7 @@ static BOOL IsDirectory (NSString* path)
 
 	for(CompareWindowController* controller in _controllers)
 	{
-		if([controller.leftPath isEqualToString:left] && [controller.rightPath isEqualToString:right])
+		if(!controller.uncommitted && [controller.leftPath isEqualToString:left] && [controller.rightPath isEqualToString:right])
 		{
 			controller.focus = focus;
 			[controller showWindow:self];

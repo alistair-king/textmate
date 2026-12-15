@@ -108,6 +108,7 @@ struct compare_options_t
 	NSTimeInterval git_timeout = 60;          // listing with Git longer than this fails the comparison
 	void (^failed)(NSString* reason) = nil;   // why a listing failed (not called when cancelled)
 	std::shared_ptr<compare_progress_t> progress; // optional: filled in by CompareBuildTree
+	NSSet<NSString*>* only_paths = nil;       // when set, the listing on both sides: these relative (precomposed) paths, where they exist
 };
 
 // Relative paths of every non-folder entry below `root`. Uses
@@ -147,6 +148,24 @@ NSSet<NSString*>* CompareIgnoredPaths (NSString* root, NSArray<NSString*>* relat
 // The branch checked out at `root` (“detached 1a2b3c4” without one), or nil
 // when `root` is not in a Git work tree.
 NSString* CompareBranchLabel (NSString* root, NSString* git);
+
+// Uncommitted changes: what `git status` lists for the work tree at
+// `worktree` (its top folder), staged, unstaged and untracked alike, as
+// precomposed relative paths. Leaves `snapshot` holding HEAD's version of each
+// of them that HEAD has and nothing else, checked out through a temporary
+// index as `git difftool --dir-diff` does, so line endings and other filters
+// match the work tree. Entries already the same are not rewritten (their
+// stamps stay). Submodules are left out. Returns nil, with `problem` set,
+// when Git fails.
+NSSet<NSString*>* CompareSnapshotUncommitted (NSString* worktree, NSString* snapshot, NSString* git, NSString** problem);
+
+// The Git folder of the work tree at `root` (for a linked worktree, its own
+// folder below the repository's .git/worktrees), or nil outside Git.
+NSString* CompareGitDirectory (NSString* root, NSString* git);
+
+// “HEAD 1a2b3c4” for the work tree at `root`, “HEAD (no commits)” before
+// the first commit.
+NSString* CompareHeadLabel (NSString* root, NSString* git);
 
 // Counts of leaf nodes (files, links, …) by status, keyed by @(CompareStatus).
 // A folder whose type changed counts once as CompareStatusTypeChanged, and

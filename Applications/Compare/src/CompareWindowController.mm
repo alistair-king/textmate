@@ -321,6 +321,12 @@ static NSTextField* Label (NSString* text, NSFont* font, NSColor* color)
 	std::shared_ptr<compare_progress_t> _progress; // of the running (or last) comparison
 	NSArray<NSString*>* _keptExpanded; // after swapping sides: restored on the next comparison
 	NSString* _keptSelection;
+
+	// Uncommitted changes: the left root is a snapshot of HEAD's versions.
+	BOOL _uncommitted;
+	NSObject* _snapshotLock;           // one comparison writes the snapshot at a time
+	NSSet<NSString*>* _changedPaths;   // of the latest comparison: the only paths listed
+	NSString* _gitDirectory;           // watched for commits, checkouts and resets
 }
 
 static NSString* GitExecutable;
@@ -359,7 +365,31 @@ static NSURL* TextMateApplicationURL ()
 	return nil;
 }
 
+// Snapshots live in Compare's caches folder, one folder per window.
+static NSString* UncommittedSnapshotsFolder ()
+{
+	NSString* caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+	return [[caches stringByAppendingPathComponent:NSBundle.mainBundle.bundleIdentifier ?: @"Compare"] stringByAppendingPathComponent:@"Uncommitted"];
+}
+
++ (void)removeUncommittedSnapshots
+{
+	[NSFileManager.defaultManager removeItemAtPath:UncommittedSnapshotsFolder() error:nil];
+}
+
+- (instancetype)initWithUncommittedRoot:(NSString*)root focus:(NSString*)focus
+{
+	NSString* snapshot = [[UncommittedSnapshotsFolder() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] stringByAppendingPathComponent:root.lastPathComponent];
+	[NSFileManager.defaultManager createDirectoryAtPath:snapshot withIntermediateDirectories:YES attributes:nil error:nil];
+	return [self initWithLeftPath:snapshot rightPath:root focus:focus uncommitted:YES];
+}
+
 - (instancetype)initWithLeftPath:(NSString*)left rightPath:(NSString*)right focus:(NSString*)focus
+{
+	return [self initWithLeftPath:left rightPath:right focus:focus uncommitted:NO];
+}
+
+- (instancetype)initWithLeftPath:(NSString*)left rightPath:(NSString*)right focus:(NSString*)focus uncommitted:(BOOL)uncommitted
 {
 	NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1000, 680) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
 	// Real paths: a root that is a link (/tmp, a symlinked folder) is refused by the
@@ -372,10 +402,12 @@ static NSURL* TextMateApplicationURL ()
 		_leftPath  = [left copy];
 		_rightPath = [right copy];
 		_focus     = [focus copy];
+		_uncommitted     = uncommitted;
+		_snapshotLock    = uncommitted ? [NSObject new] : nil;
 		_filter    = (CompareFilter)MIN(MAX([NSUserDefaults.standardUserDefaults integerForKey:kCompareFilterDefaultsKey], 0), CompareFilterAll);
 		_visibleChildren = [NSMapTable strongToStrongObjectsMapTable];
 		_revealFocusAfterLoad = YES;
-		_includeIgnored = [NSUserDefaults.standardUserDefaults boolForKey:kCompareIncludeIgnoredDefaultsKey];
+		_includeIgnored = !uncommitted && [NSUserDefaults.standardUserDefaults boolForKey:kCompareIncludeIgnoredDefaultsKey]; // the changes are all that is listed
 		BOOL leftIsFolder = NO;
 		_files = [NSFileManager.defaultManager fileExistsAtPath:left isDirectory:&leftIsFolder] && !leftIsFolder;
 
@@ -387,6 +419,12 @@ static NSURL* TextMateApplicationURL ()
 
 		_sides[0] = [self makeSideForRoot:left left:YES];
 		_sides[1] = [self makeSideForRoot:right left:NO];
+		if(_uncommitted)
+		{
+			_sides[0].nameLabel.stringValue     = @"Last commit";
+			_sides[0].locationLabel.stringValue = right.stringByAbbreviatingWithTildeInPath;
+			_sides[0].locationLabel.toolTip     = right;
+		}
 
 		// Two equal trees with the copy arrows between them.
 		_treeStrip = [[CompareTreeStrip alloc] initWithFrame:NSZeroRect];
@@ -395,7 +433,7 @@ static NSURL* TextMateApplicationURL ()
 		// sides (default background, amber dot) gets none, though the Edit and
 		// context menus still copy what differs inside it.
 		_treeStrip.canCopy = ^BOOL(CompareNode* node, BOOL toRight){
-			return !compare::contains_differences(node) && CompareCountCopies(node, toRight) > 0;
+			return (toRight || !uncommitted) && !compare::contains_differences(node) && CompareCountCopies(node, toRight) > 0;
 		};
 		__weak CompareWindowController* weakController = self;
 		_treeStrip.copyHandler = ^(CompareNode* node, BOOL toRight){
@@ -513,6 +551,11 @@ static NSURL* TextMateApplicationURL ()
 // The folder or file names; a folder comparison shows the branches once known.
 - (void)updateTitle
 {
+	if(_uncommitted)
+	{
+		self.window.title = [_rightPath.lastPathComponent stringByAppendingString:@" — Uncommitted Changes"];
+		return;
+	}
 	NSString* left = _leftPath.lastPathComponent, *right = _rightPath.lastPathComponent;
 	self.window.title = [NSString stringWithFormat:@"%@ ⇄ %@", left, right];
 	if(_files && [left isEqualToString:right])
@@ -526,6 +569,8 @@ static NSURL* TextMateApplicationURL ()
 // again, as every entry's left and right change places.
 - (IBAction)swapSides:(id)sender
 {
+	if(_uncommitted)
+		return NSBeep(); // the snapshot stays on the left
 	if(![self resolveUnsavedChanges]) // copies would land on the other side
 		return;
 	[self saveState]; // under the old order's key
@@ -576,6 +621,16 @@ static NSURL* TextMateApplicationURL ()
 	[_loading cancel];
 	_watch.stop();
 	[self hideLoading];
+	if(_uncommitted)
+	{
+		NSString* snapshot = _leftPath.stringByDeletingLastPathComponent; // the window's own folder
+		NSObject* lock = _snapshotLock;
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+			@synchronized(lock) { // after a comparison still writing it
+				[NSFileManager.defaultManager removeItemAtPath:snapshot error:nil];
+			}
+		});
+	}
 	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(liveRefresh) object:nil];
 }
 
@@ -585,6 +640,8 @@ static NSURL* TextMateApplicationURL ()
 
 - (NSString*)pairKey
 {
+	if(_uncommitted) // the snapshot's folder differs every time
+		return [@"uncommitted\n" stringByAppendingString:_rightPath];
 	return [NSString stringWithFormat:@"%@\n%@", _leftPath, _rightPath];
 }
 
@@ -624,6 +681,18 @@ static NSURL* TextMateApplicationURL ()
 		// FSEvents watches folders: the ones holding the two files.
 		NSArray* folders = [[NSOrderedSet orderedSetWithArray:@[ _leftPath.stringByDeletingLastPathComponent, _rightPath.stringByDeletingLastPathComponent ]] array];
 		_watch.start(folders, @[ ], 0.5, ^(NSArray<NSString*>* paths){
+			[weakSelf filesDidChange:paths];
+		});
+		return;
+	}
+	if(_uncommitted)
+	{
+		// Not the snapshot, which each comparison writes; but Git's folder, as
+		// a commit, checkout or reset changes what is uncommitted.
+		_gitDirectory = CompareGitDirectory(_rightPath, CompareWindowController.gitExecutable);
+		NSArray* folders = _gitDirectory ? @[ _rightPath, _gitDirectory ] : @[ _rightPath ];
+		NSArray* excluded = _gitDirectory ? @[ [_gitDirectory stringByAppendingPathComponent:@"objects"] ] : @[ ];
+		_watch.start(folders, excluded, 0.5, ^(NSArray<NSString*>* paths){
 			[weakSelf filesDidChange:paths];
 		});
 		return;
@@ -685,6 +754,16 @@ static NSURL* TextMateApplicationURL ()
 	NSMutableArray<NSString*>* unknown[2] = { [NSMutableArray array], [NSMutableArray array] };
 	for(NSString* path in paths)
 	{
+		if(_gitDirectory && [path hasPrefix:[_gitDirectory stringByAppendingString:@"/"]])
+		{
+			// HEAD moved (its reflog gains an entry with every commit, checkout
+			// and reset), or the index changed (`git add -f` of an ignored file,
+			// `git rm --cached`). Compare's own Git commands leave the index alone.
+			NSString* inside = [path substringFromIndex:_gitDirectory.length + 1];
+			if([inside isEqualToString:@"HEAD"] || [inside isEqualToString:@"logs/HEAD"] || [inside isEqualToString:@"index"])
+				return [self scheduleLiveRefresh];
+			continue;
+		}
 		BOOL left = NO;
 		NSString* relativePath = [self relativePathForEventPath:path left:&left];
 		if(!relativePath.length)
@@ -836,7 +915,7 @@ static NSURL* TextMateApplicationURL ()
 
 - (void)applyIncludeIgnored:(BOOL)flag
 {
-	if(flag == _includeIgnored)
+	if(flag == _includeIgnored || _uncommitted)
 		return;
 	_includeIgnored = flag;
 	[NSUserDefaults.standardUserDefaults setBool:_includeIgnored forKey:kCompareIncludeIgnoredDefaultsKey];
@@ -1111,8 +1190,19 @@ static NSURL* TextMateApplicationURL ()
 	_progress = progress;
 	if(!_root)
 		[self showLoading];
+	BOOL uncommitted = _uncommitted;
+	NSObject* snapshotLock = _snapshotLock;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 		__block NSString* reason = nil;
+		NSSet<NSString*>* changed = nil;
+		if(uncommitted)
+		{
+			@synchronized(snapshotLock) { // none once the window closed
+				changed = git && !loading.isCancelled ? CompareSnapshotUncommitted(right, left, git, &reason) : nil;
+			}
+			if(!git)
+				reason = @"Git is needed to list uncommitted changes.";
+		}
 		compare_options_t options;
 		options.progress        = progress;
 		options.failed          = ^(NSString* why){ reason = why; };
@@ -1121,8 +1211,9 @@ static NSURL* TextMateApplicationURL ()
 		options.include_ignored = includeIgnored;
 		options.excludes        = excludes;
 		options.cancelled       = ^BOOL{ return loading.isCancelled; };
-		CompareNode* root     = CompareBuildTree(left, right, options);
-		NSString* leftBranch  = root ? CompareBranchLabel(left, git) : nil;
+		options.only_paths      = changed;
+		CompareNode* root     = uncommitted && !changed ? nil : CompareBuildTree(left, right, options);
+		NSString* leftBranch  = root ? (uncommitted ? CompareHeadLabel(right, git) : CompareBranchLabel(left, git)) : nil;
 		NSString* rightBranch = root ? CompareBranchLabel(right, git) : nil;
 		dispatch_async(dispatch_get_main_queue(), ^{
 			if(generation != _generation || loading.isCancelled)
@@ -1138,6 +1229,7 @@ static NSURL* TextMateApplicationURL ()
 			}
 			else
 			{
+				_changedPaths = changed;
 				[self hideLoading];
 				[self showTree:root leftBranch:leftBranch rightBranch:rightBranch];
 			}
@@ -1178,9 +1270,9 @@ static NSURL* TextMateApplicationURL ()
 	_branches[0] = leftBranch;
 	_branches[1] = rightBranch;
 	[self updateFileTabs]; // entries are new nodes after every comparison
-	if(leftBranch && rightBranch)
+	if(leftBranch && rightBranch && !_uncommitted)
 		self.window.title = [NSString stringWithFormat:@"%@ ⇄ %@", leftBranch, rightBranch];
-	self.window.subtitle = _leftPath.stringByDeletingLastPathComponent.stringByAbbreviatingWithTildeInPath;
+	self.window.subtitle = (_uncommitted ? _rightPath : _leftPath).stringByDeletingLastPathComponent.stringByAbbreviatingWithTildeInPath;
 	[self updateSummary];
 }
 
@@ -1577,6 +1669,11 @@ static NSURL* TextMateApplicationURL ()
 		[weakSelf showDefinitionAtPath:path line:line character:character left:left];
 	};
 	tab.view         = tab.diffView;
+	if(_uncommitted)
+	{
+		tab.diffView.leftReadOnly = YES;
+		[tab.diffView setDisplayPath:[@"HEAD:" stringByAppendingString:node.relativePath] onLeft:YES];
+	}
 	[tab.diffView setBranch:_branches[0] onLeft:YES];
 	[tab.diffView setBranch:_branches[1] onLeft:NO];
 	[tab.diffView showNode:node];
@@ -1712,6 +1809,7 @@ static BOOL SetNotComparedError (NSString** error)
 	options.include_ignored = _includeIgnored;
 	options.excludes        = compare_excludes_t(CompareSettings.excludedNames);
 	options.folders_first = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsFoldersOnTopKey];
+	options.only_paths    = _changedPaths;
 	return options;
 }
 
@@ -1723,6 +1821,8 @@ static BOOL SetNotComparedError (NSString** error)
 // the left (the project's own worktree).
 - (BOOL)editsLeftSide
 {
+	if(_uncommitted)
+		return NO; // the snapshot is not for editing
 	NSResponder* responder = self.window.firstResponder;
 	if(CompareDiffView* diff = self.selectedDiffView)
 		return responder != diff.rightTextView;
@@ -1734,6 +1834,8 @@ static BOOL SetNotComparedError (NSString** error)
 - (NSArray<NSURL*>*)editURLsForNodes:(NSArray<CompareNode*>*)nodes left:(BOOL)left line:(NSInteger)line
 {
 	NSMutableArray<NSURL*>* urls = [NSMutableArray array];
+	if(left && _uncommitted)
+		return urls;
 	for(CompareNode* node in nodes)
 	{
 		CompareKind kind = left ? node.leftKind : node.rightKind;
@@ -1929,6 +2031,8 @@ static BOOL SetNotComparedError (NSString** error)
 
 - (void)copyEntriesAtRelativePaths:(NSArray<NSString*>*)paths toRight:(BOOL)toRight
 {
+	if(!toRight && _uncommitted)
+		return NSBeep();
 	NSUInteger count = 0;
 	BOOL replacesType = NO;
 	for(NSString* path in paths)
@@ -1979,6 +2083,8 @@ static BOOL SetNotComparedError (NSString** error)
 
 - (void)trashEntriesAtRelativePaths:(NSArray<NSString*>*)paths onLeft:(BOOL)left
 {
+	if(left && _uncommitted)
+		return NSBeep();
 	if(![self discardEditsAffectingRelativePaths:paths])
 		return;
 	NSString* folder = left ? _leftPath : _rightPath; // as for copies: the same folder on redo
@@ -2002,6 +2108,8 @@ static BOOL SetNotComparedError (NSString** error)
 - (void)copyChange:(NSInteger)change inView:(CompareDiffView*)view toRight:(BOOL)toRight
 {
 	_lastProblem = nil;
+	if(!toRight && _uncommitted)
+		return NSBeep();
 	NSData* contents = [view contentsWithChange:change toRight:toRight];
 	if(!view.node || !contents)
 		return NSBeep();
@@ -2195,6 +2303,8 @@ static NSString* TabName (CompareTab* tab)
 
 - (BOOL)canCopySelectionToRight:(BOOL)toRight
 {
+	if(!toRight && _uncommitted)
+		return NO;
 	if(CompareDiffView* view = self.selectedDiffView)
 		return view.currentChange >= 0 && view.currentChange < view.changeCount;
 	NSOutlineView* outlineView = _sides[0].outlineView;
@@ -2249,6 +2359,8 @@ static NSString* TabName (CompareTab* tab)
 		item.title = fileTab ? (toRight ? @"Copy Change to the Right" : @"Copy Change to the Left") : (toRight ? @"Copy to the Right" : @"Copy to the Left");
 		return [self canCopySelectionToRight:toRight];
 	}
+	if(_uncommitted && (item.action == @selector(swapSides:) || item.action == @selector(toggleIgnoredFilesFromMenu:)))
+		return NO; // the snapshot stays on the left and holds no ignored files
 	// Two files have no trees to filter, expand or open from.
 	if(_files && (item.action == @selector(takeDisplayModeFrom:) || item.action == @selector(toggleIgnoredFilesFromMenu:) || item.action == @selector(openSelectedFiles:)))
 		return NO;
@@ -2378,6 +2490,14 @@ static NSString* TabName (CompareTab* tab)
 		{
 			present |= (side.left ? candidate.leftKind : candidate.rightKind) != CompareKindNone;
 			copies  += CompareCountCopies(candidate, side.left);
+		}
+		BOOL readOnly = side.left && _uncommitted; // the snapshot of HEAD
+		if(_uncommitted && !side.left)
+			copies = 0;
+		if(readOnly)
+		{
+			present = NO;
+			path    = nil;
 		}
 		NSMenuItem* copy = [menu addItemWithTitle:side.left ? @"Copy to the Right" : @"Copy to the Left" action:copies ? @selector(copyClickedEntries:) : NULL keyEquivalent:@""];
 		copy.target = self;

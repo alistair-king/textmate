@@ -17,7 +17,14 @@
 @property (class, nonatomic, copy) NSInteger (^alertHandler)(NSString* message, NSArray<NSString*>* buttons);
 
 - (instancetype)initWithLeftPath:(NSString*)left rightPath:(NSString*)right focus:(NSString*)focus;
-@property (nonatomic, readonly) NSString* leftPath;
+// The work tree at `root` (its top folder) against its last commit: HEAD's
+// version of each uncommitted change is checked out to a snapshot folder,
+// the left side, which is read-only. Copying to the right reverts a change.
+- (instancetype)initWithUncommittedRoot:(NSString*)root focus:(NSString*)focus;
+@property (nonatomic, readonly, getter = isUncommitted) BOOL uncommitted;
+// Removes snapshot folders left by an earlier run (called at launch).
++ (void)removeUncommittedSnapshots;
+@property (nonatomic, readonly) NSString* leftPath; // the snapshot folder when uncommitted
 @property (nonatomic, readonly) NSString* rightPath;
 @property (nonatomic, readonly, getter = isFileComparison) BOOL fileComparison; // two files, not folders
 // Folder below both roots to reveal; nil for the roots themselves. Setting it

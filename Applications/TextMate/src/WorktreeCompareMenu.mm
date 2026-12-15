@@ -213,7 +213,33 @@ static NSDictionary* WorktreeEntry (NSString* projectPath, NSDictionary<NSString
 - (IBAction)compareToWorktree:(id)sender
 {
 	NSDictionary* request = [sender representedObject];
-	NSURL* url = compare::url(request[@"left"], request[@"right"], request[@"focus"]);
+	[self openCompareURL:compare::url(request[@"left"], request[@"right"], request[@"focus"])];
+}
+
+// =============================
+// = View Uncommitted Changes =
+// =============================
+
+- (NSDictionary*)mainEntry
+{
+	NSString* projectPath = self.mainProjectPath;
+	return projectPath ? _entries[projectPath] : nil;
+}
+
+- (BOOL)canViewUncommittedChanges
+{
+	return self.mainEntry[@"root"] != nil;
+}
+
+- (IBAction)viewUncommittedChanges:(id)sender
+{
+	NSDictionary* entry = self.mainEntry;
+	if(entry[@"root"])
+		[self openCompareURL:compare::uncommitted_url(entry[@"root"], entry[@"focus"])];
+}
+
+- (void)openCompareURL:(NSURL*)url
+{
 	if(!url)
 		return;
 

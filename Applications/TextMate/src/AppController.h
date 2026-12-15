@@ -61,6 +61,7 @@
 - (IBAction)openThemeEditor:(id)sender;
 // Window → Repository History: History.app for the front project's repository.
 - (IBAction)openRepositoryHistory:(id)sender;
+- (IBAction)viewUncommittedChanges:(id)sender; // the front window's worktree in Compare
 @end
 
 void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder = NO);

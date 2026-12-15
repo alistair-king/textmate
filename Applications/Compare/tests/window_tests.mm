@@ -2046,6 +2046,118 @@ static void TestLanguageServer ()
 }
 #endif
 
+// View Uncommitted Changes: the feature worktree against its last commit. The
+// left side is a snapshot of HEAD's files and is never written.
+static void TestUncommittedChanges (compare_fixture_t const& fixture)
+{
+	NSMutableArray<NSURL*>* opened = [NSMutableArray array];
+	CompareWindowController.editHandler = ^(NSArray<NSURL*>* urls){ [opened addObjectsFromArray:urls]; };
+	CompareWindowController* controller = [[CompareWindowController alloc] initWithUncommittedRoot:fixture.right focus:nil];
+	[controller.window setFrame:NSMakeRect(100, 100, 1000, 700) display:NO];
+	[controller showWindow:nil];
+	CHECK(WaitUntil(^{ return Loaded(controller); }));
+	[controller.window layoutIfNeeded];
+	NSOutlineView* left  = [controller outlineViewForLeftSide:YES];
+	NSOutlineView* right = [controller outlineViewForLeftSide:NO];
+	NSString* snapshot = controller.leftPath;
+	CHECK(controller.uncommitted);
+	CHECK([controller.window.title isEqualToString:@"feature — Uncommitted Changes"]);
+
+	// Only the changes, even with All Files.
+	SelectFilter(controller, 3);
+	CHECK(RowFor(left, @"same.txt") == -1);
+	CHECK(RowFor(left, @"grown.txt") != -1);
+	CHECK(RowFor(left, @"gone.txt") != -1);          // deleted: only on the left
+	CHECK(RowFor(left, @"newdir") != -1);            // untracked: only on the right
+	SelectFilter(controller, 0);
+	CHECK(TintAt(left, @"grown.txt") == compare::modified_color());
+	CHECK([Contents(snapshot, @"grown.txt") isEqualToString:@"short\n"]);
+	CHECK(Aligned(controller));
+
+	// The left side is read-only.
+	SelectRow(left, @"grown.txt");
+	NSMenuItem* toRight = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(copyToRight:) keyEquivalent:@""];
+	NSMenuItem* toLeft  = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(copyToLeft:) keyEquivalent:@""];
+	NSMenuItem* swap    = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(swapSides:) keyEquivalent:@""];
+	NSMenuItem* ignored = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggleIgnoredFilesFromMenu:) keyEquivalent:@""];
+	CHECK([controller validateMenuItem:toRight]);
+	CHECK(![controller validateMenuItem:toLeft]);
+	CHECK(![controller validateMenuItem:swap]);
+	CHECK(![controller validateMenuItem:ignored]);
+	CompareTreeStrip* strip = [controller valueForKey:@"_treeStrip"];
+	NSInteger row = RowFor(left, @"grown.txt");
+	CHECK([strip hasArrowForRow:row toRight:YES] && ![strip hasArrowForRow:row toRight:NO]);
+	[controller copyToLeft:nil];
+	CHECK([Contents(snapshot, @"grown.txt") isEqualToString:@"short\n"]);
+
+	// The left tree's menu copies to the right only; the right's does not copy.
+	for(BOOL onLeft : { YES, NO })
+	{
+		NSOutlineView* outlineView = onLeft ? left : right;
+		[controller menuNeedsUpdate:outlineView.menu];
+		for(NSMenuItem* item in outlineView.menu.itemArray)
+		{
+			if([item.title hasPrefix:@"Copy"])
+				CHECK((item.action != NULL) == onLeft);
+			if(onLeft && !item.isSeparatorItem && ![item.title hasPrefix:@"Copy"])
+				CHECK(item.action == NULL); // Move to Trash, Edit in TextMate, Reveal in Finder
+		}
+	}
+
+	// Edit in TextMate opens the work tree's file.
+	[controller.window makeFirstResponder:left];
+	[controller editInTextMate:nil];
+	CHECK(opened.count == 1 && [EditedPath(opened.lastObject) isEqualToString:[fixture.right stringByAppendingPathComponent:@"grown.txt"]]);
+
+	// A file tab copies changes to the right only.
+	CompareDiffView* diff = Show(controller, @"multi.txt");
+	CHECK(diff.leftReadOnly);
+	[controller selectTabAtIndex:0];
+
+	// Copying to the right reverts a change; Undo brings it back.
+	NSUndoManager* undo = controller.window.undoManager;
+	SelectRow(left, @"grown.txt");
+	[controller copyToRight:nil];
+	CHECK(controller.lastProblem == nil);
+	CHECK([Contents(fixture.right, @"grown.txt") isEqualToString:@"short\n"]);
+	CHECK(RowFor(left, @"grown.txt") == -1);
+	[undo undo];
+	CHECK([Contents(fixture.right, @"grown.txt") isEqualToString:@"much longer contents\n"]);
+	SelectRow(left, @"gone.txt");
+	[controller copyToRight:nil];
+	CHECK([Contents(fixture.right, @"gone.txt") isEqualToString:@"tracked\n"]);
+	[undo undo];
+	CHECK(!CompareStampAtPath([fixture.right stringByAppendingPathComponent:@"gone.txt"]).exists);
+
+	// A commit compares again: the committed file is no longer listed. Events
+	// from the copies above arrive first, and compare again by themselves.
+	Spin(2);
+	CHECK(WaitUntil(^{ return Loaded(controller); }));
+	CHECK(RowFor(left, @"grown.txt") != -1);
+	NSUInteger count = controller.comparisonCount;
+	CHECK(compare_fixture::run_git(@COMPARE_TEST_GIT, fixture.right, @[ @"commit", @"-q", @"-m", @"Grown", @"--", @"grown.txt" ]) == nil);
+	CHECK(WaitUntil(^{ return (BOOL)(controller.comparisonCount > count && Loaded(controller) && RowFor(left, @"grown.txt") == -1); }));
+	CHECK(!CompareStampAtPath([snapshot stringByAppendingPathComponent:@"grown.txt"]).exists);
+
+	// An edit to a file without changes lists it.
+	[@"now different\n" writeToFile:[fixture.right stringByAppendingPathComponent:@"same.txt"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
+	CHECK(WaitUntil(^{ return (BOOL)(RowFor(left, @"same.txt") != -1); }));
+	CHECK([Contents(snapshot, @"same.txt") isEqualToString:@"same\n"]);
+
+	// Staging alone compares again: an ignored file added with `git add -f`.
+	CHECK(IgnoresChange(controller, ^{
+		compare_fixture::write(fixture.right, @"build/out.o", @"object\n");
+	}));
+	count = controller.comparisonCount;
+	CHECK(compare_fixture::run_git(@COMPARE_TEST_GIT, fixture.right, @[ @"add", @"-f", @"build/out.o" ]) == nil);
+	CHECK(WaitUntil(^{ return (BOOL)(controller.comparisonCount > count && Loaded(controller) && RowFor(left, @"build") != -1); }));
+
+	// Closing removes the snapshot.
+	[controller close];
+	CHECK(WaitUntil(^{ return (BOOL)!CompareStampAtPath(snapshot.stringByDeletingLastPathComponent).exists; }));
+	CompareWindowController.editHandler = nil;
+}
+
 int main (int argc, char const* argv[])
 {
 	@autoreleasepool
@@ -2104,6 +2216,11 @@ int main (int argc, char const* argv[])
 			TestFileLoadingIndicator(fixture);
 			TestSelectionFollowsAtOnce(fixture);
 			TestFindInFile(fixture);
+
+			compare_fixture_t uncommitted = compare_fixture::create(@COMPARE_TEST_GIT);
+			CHECK(uncommitted.error == nil);
+			if(!uncommitted.error)
+				TestUncommittedChanges(uncommitted);
 
 			compare_fixture_t redo = compare_fixture::create(@COMPARE_TEST_GIT);
 			CHECK(redo.error == nil);
