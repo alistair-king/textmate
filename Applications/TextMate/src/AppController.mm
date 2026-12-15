@@ -307,6 +307,8 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 		},
 		{ @"Projects",
 			.submenu = {
+				{ @"Open Project…", @selector(showCommandPalette:), @"P", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagShift },
+				{ /* -------- */ },
 				{ @"New Project…",    @selector(newProject:)  },
 				{ @"Add Project…",    @selector(addProject:)  },
 				{ /* -------- */ },
@@ -320,8 +322,6 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 		},
 		{ @"Navigate",
 			.submenu = {
-				{ @"Command Palette…", @selector(showCommandPalette:), @"P", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagShift },
-				{ /* -------- */ },
 				{ @"Jump to Line…",              @selector(orderFrontGoToLinePanel:),      @"l" },
 				{ @"Jump to Symbol…",            @selector(showSymbolChooser:),            @"T" },
 				{ @"Jump to Selection",          @selector(centerSelectionInVisibleArea:), @"j" },

@@ -95,6 +95,7 @@ left as it was.
 
 The **Projects** menu acts on the project of the frontmost window:
 
+- **Open Project…** (⌘⇧P) opens this popup.
 - **New Project…** and **Add Project…**, as above.
 - **New Worktree…**, as in the popup.
 - **Open Worktree ▸** lists the project's worktrees (branch, and folder when
